@@ -65,6 +65,22 @@ function precioUnitSinIvaRaw(precio: number, esGasEspecial: boolean, tieneIva = 
 }
 
 
+// Reparte el total ya aprobado de una cuenta entre sus líneas, en centavos (mayor resto):
+// cada línea queda redondeada y la suma es exactamente el total.
+function repartirCentavos(lineas: Array<{ raw: number; centavos: number }>, total: number) {
+  if (lineas.length === 0) return;
+  let falta = Math.round(total * 100);
+  const restos = lineas.map((l, i) => {
+    const exacto = l.raw * 100;
+    l.centavos = Math.floor(exacto + 1e-6);
+    falta -= l.centavos;
+    return { l, i, resto: exacto - l.centavos };
+  });
+  const paso = falta > 0 ? 1 : -1;
+  restos.sort((a, b) => (paso > 0 ? b.resto - a.resto : a.resto - b.resto) || a.i - b.i);
+  for (let i = 0; falta !== 0; i++, falta -= paso) restos[i % restos.length]!.l.centavos += paso;
+}
+
 // Solicitante de cada movimiento: el del vale (también en su anulación) o quien recibió en una entrega sin vale.
 async function solicitantesBinCard(movs: Array<{ id: string; referencia: string | null; referenciaId: string | null; usuarioRecibido?: { nombre: string } | null }>) {
   const valeIds = [...new Set(movs.filter((m) => (m.referencia === "VALE" || m.referencia === "ANULACION_VALE") && m.referenciaId).map((m) => m.referenciaId as string))];
@@ -2016,13 +2032,17 @@ export const reportesService = {
 
         type ValeLinea = { productoId: number; nombre: string; unidad: string; cantidad: number; precioUnit: number; importeBs: number };
         type ValeAcum  = { totalBs: number; lineas: Map<number, ValeLinea> };
-        type CostoValeEntry = { sectorKey: number; centroCostoCodigo: string; funcionGastoCodigo: string; funcionGastoNombre: string; importeBs: number };
+        type CostoValeEntry = { sectorKey: number; centroCostoCodigo: string; funcionGastoCodigo: string; funcionGastoNombre: string; leafKeys: Set<string> };
 
         const sectorMap  = new Map<number, SectorEntry>();
         const ccHaberMap = new Map<string, CcHaberEntry>();
         const sectorVales = new Map<number, Map<string, ValeAcum>>();
         // Per-vale, per-(CC+FG) accumulation for COSTO PRODUCCION / MEDIO AMBIENTE detail display
         const costoValeMap = new Map<string, CostoValeEntry>();
+        // Línea mínima del detalle (cuenta + vale + producto). Es lo ÚNICO que se redondea:
+        // todo detalle mostrado es suma de estas líneas, así suma exacto su total a 2 decimales.
+        type Hoja = { codigoCompleto: string; sectorKey: number; valeId: string | null; productoId: number; raw: number; centavos: number };
+        const hojas = new Map<string, Hoja>();
         const COSTO_DETALLE_CODIGOS = new Set(["100 001 000", "104 001 000"]);
         // Acumulador plano: misma suma lineal que balance-mensual (orderBy id) → resultado IEEE754 idéntico
         let importeBsRawFlat = 0;
@@ -2067,6 +2087,12 @@ export const reportesService = {
           }
           sectorEntry.funcionGastos.get(fgCodigo)!.totalBs += importeBs;
 
+          const valeId  = mov.referencia === "VALE" && mov.referenciaId ? mov.referenciaId : null;
+          const hojaKey = `${mov.cuenta.codigoCompleto}|${valeId ?? ""}|${mov.productoId}`;
+          const hoja    = hojas.get(hojaKey);
+          if (hoja) hoja.raw += importeBs;
+          else hojas.set(hojaKey, { codigoCompleto: mov.cuenta.codigoCompleto, sectorKey, valeId, productoId: mov.productoId, raw: importeBs, centavos: 0 });
+
           // Acumula vale por sector con detalle de producto
           if (mov.referencia === "VALE" && mov.referenciaId) {
             if (!sectorVales.has(sectorKey)) sectorVales.set(sectorKey, new Map());
@@ -2095,14 +2121,14 @@ export const reportesService = {
             const cvKey = `${sectorKey}:${mov.referenciaId}:${mov.cuenta.centroCosto.codigo}:${mov.cuenta.funcionGasto.codigo}`;
             const existing = costoValeMap.get(cvKey);
             if (existing) {
-              existing.importeBs += importeBs;
+              existing.leafKeys.add(hojaKey);
             } else {
               costoValeMap.set(cvKey, {
                 sectorKey,
                 centroCostoCodigo:  mov.cuenta.centroCosto.codigo,
                 funcionGastoCodigo: mov.cuenta.funcionGasto.codigo,
                 funcionGastoNombre: mov.cuenta.funcionGasto.nombre,
-                importeBs,
+                leafKeys: new Set([hojaKey]),
               });
             }
           }
@@ -2193,6 +2219,12 @@ export const reportesService = {
           ccBySector.get(e.sectorKey)!.push(e);
         }
 
+        const hojasPorCuenta = new Map<string, Hoja[]>();
+        for (const h of hojas.values()) {
+          if (!hojasPorCuenta.has(h.codigoCompleto)) hojasPorCuenta.set(h.codigoCompleto, []);
+          hojasPorCuenta.get(h.codigoCompleto)!.push(h);
+        }
+
         const cuentasHaberArr: object[] = [];
         for (const [sk, entries] of ccBySector) {
           const sectorTotal2dp = sectorTotalBsMap.get(sk)
@@ -2208,6 +2240,7 @@ export const reportesService = {
               ? Math.round((sectorTotal2dp - entryAccum) * 100) / 100
               : Math.round(entry.totalBs * 100) / 100;
             if (!isLast) entryAccum += totalBs;
+            repartirCentavos(hojasPorCuenta.get(entry.codigoCompleto) ?? [], totalBs);
 
             // Acumular fg ajustado para sectoresHaber.funcionGastos
             const fc = entry.funcionGastoCodigo;
@@ -2234,8 +2267,8 @@ export const reportesService = {
               const lineas = lineasSorted.map((l, li) => {
                 const isLastLinea = li === lineasSorted.length - 1;
                 const importeBs = isLastLinea
-                  ? Math.round((totalBs - lineaAccum) * 1000) / 1000
-                  : Math.round(l.importeBs * 1000) / 1000;
+                  ? Math.round((totalBs - lineaAccum) * 100) / 100
+                  : Math.round(l.importeBs * 100) / 100;
                 if (!isLastLinea) lineaAccum += importeBs;
                 return { ...l, importeBs, subCuentas: [...l.subCuentas].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) };
               });
@@ -2252,6 +2285,15 @@ export const reportesService = {
           const fgMap        = fgBySector.get(sk) ?? new Map<string, FgAdjEntry>();
           const funcionGastos = [...fgMap.values()]
             .sort((a, b) => a.funcionGastoCodigo.localeCompare(b.funcionGastoCodigo, undefined, { numeric: true }));
+
+          const centavosVale = new Map<string, number>();
+          const centavosValeProducto = new Map<string, number>();
+          for (const h of hojas.values()) {
+            if (h.sectorKey !== sk || !h.valeId) continue;
+            centavosVale.set(h.valeId, (centavosVale.get(h.valeId) ?? 0) + h.centavos);
+            const k = `${h.valeId}|${h.productoId}`;
+            centavosValeProducto.set(k, (centavosValeProducto.get(k) ?? 0) + h.centavos);
+          }
 
           const valeAmounts = sectorVales.get(sk) ?? new Map<string, ValeAcum>();
           const vales = [...valeAmounts.entries()]
@@ -2272,14 +2314,14 @@ export const reportesService = {
                   unidad:     l.unidad,
                   cantidad:   Math.round(l.cantidad * 100) / 100,
                   precioUnit: Math.round(l.precioUnit * 1000) / 1000,
-                  importeBs:  Math.round(l.importeBs * 100) / 100,
+                  importeBs:  (centavosValeProducto.get(`${id}|${l.productoId}`) ?? 0) / 100,
                 }));
               return {
                 id,
                 fechaOperacion:  v.fechaOperacion  ?? null,
                 solicitante:     v.solicitante,
                 superintendente: v.superintendente ?? null,
-                totalBs:         Math.round(acum.totalBs * 100) / 100,
+                totalBs:         (centavosVale.get(id) ?? 0) / 100,
                 lineas,
               };
             });
@@ -2291,7 +2333,7 @@ export const reportesService = {
                   centroCostoCodigo:  e.centroCostoCodigo,
                   funcionGastoCodigo: e.funcionGastoCodigo,
                   funcionGastoNombre: e.funcionGastoNombre,
-                  importeBs:          Math.round(e.importeBs * 100) / 100,
+                  importeBs:          [...e.leafKeys].reduce((a, k) => a + hojas.get(k)!.centavos, 0) / 100,
                 }))
             : undefined;
 
