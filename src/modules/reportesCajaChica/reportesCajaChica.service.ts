@@ -71,7 +71,7 @@ export async function ingresosDeCaja(
     prisma.movimientoBancoCaja.findMany({ where: { cajaId, tipo: "SALIDA_A_CAJA", anulado: false, ...fecha } }),
   ]);
   const referenciaSalida = (m: { formaPago: string; numeroCheque: string | null }) =>
-    m.formaPago === "CHEQUE" ? `CH- ${m.numeroCheque ?? ""}`.trim() : m.formaPago === "TRANSFERENCIA" ? "TRANSFERENCIA" : "DEPÓSITO";
+    m.formaPago === "CHEQUE" ? `CHEQUE ${m.numeroCheque ?? ""}`.trim() : m.formaPago === "TRANSFERENCIA" ? "TRANSFERENCIA" : "DEPOSITO";
   return [
     ...fondos.map((f) => ({
       id: f.id,
@@ -118,7 +118,9 @@ async function armarReporteMensual(params: {
     moneda: f.moneda,
     fecha: f.fecha,
     referencia: f.referencia,
-    descripcion: f.descripcion,
+    // En el reporte mensual el concepto va solo, sin la palabra REMESA
+    // ("PRESUPUESTO OCTUBRE", "SUELDOS Y SALARIOS"), igual que el Excel de la caja.
+    descripcion: f.descripcion ? f.descripcion.replace(/^REMESA\s+/, "") : f.descripcion,
   }));
 
   // Todas las categorías, aunque estén vacías (el documento real siempre
