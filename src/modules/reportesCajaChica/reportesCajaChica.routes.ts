@@ -7,39 +7,44 @@ import {
   reporteCajaChicaQuerySchema,
   reportePrevioRendicionQuerySchema,
 } from "./reportesCajaChica.schema.js";
-import { authenticate, authorize } from "../../middleware/auth.middleware.js";
+import { authenticate } from "../../middleware/auth.middleware.js";
+import { requireModulo, requirePermiso } from "../../middleware/permiso.middleware.js";
 
 const router = Router();
 
 router.use(authenticate);
-router.use(authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"));
 
-router.get("/retenciones", validateQuery(reporteCajaChicaQuerySchema), reportesCajaChicaController.getRetenciones);
+// Reportes que se usan desde Gastos, Saldos y Rendiciones: basta con tener algún permiso de Caja Chica.
+const soloCaja = requireModulo("caja");
+// Reportes analíticos (pantalla Reportes): exigen "Reportes → Ver".
+const verReportes = requirePermiso("caja.reportes", "ver");
+
+router.get("/retenciones", verReportes, validateQuery(reporteCajaChicaQuerySchema), reportesCajaChicaController.getRetenciones);
 router.get(
-  "/posibles-duplicados",
+  "/posibles-duplicados", verReportes,
   validateQuery(reporteCajaChicaQuerySchema),
   reportesCajaChicaController.getPosiblesDuplicados,
 );
-router.get("/impuestos", validateQuery(reporteCajaChicaQuerySchema), reportesCajaChicaController.getImpuestos);
-router.get("/no-deducibles", validateQuery(reporteCajaChicaQuerySchema), reportesCajaChicaController.getNoDeducibles);
-router.get("/desglose", validateQuery(reporteCajaChicaQuerySchema), reportesCajaChicaController.getDesglose);
+router.get("/impuestos", verReportes, validateQuery(reporteCajaChicaQuerySchema), reportesCajaChicaController.getImpuestos);
+router.get("/no-deducibles", verReportes, validateQuery(reporteCajaChicaQuerySchema), reportesCajaChicaController.getNoDeducibles);
+router.get("/desglose", verReportes, validateQuery(reporteCajaChicaQuerySchema), reportesCajaChicaController.getDesglose);
 router.get(
-  "/estado-cuenta",
+  "/estado-cuenta", soloCaja,
   validateQuery(estadoCuentaCajaQuerySchema),
   reportesCajaChicaController.getEstadoCuenta,
 );
 router.get(
-  "/estado-cuenta-bancaria",
+  "/estado-cuenta-bancaria", soloCaja,
   validateQuery(estadoCuentaBancariaQuerySchema),
   reportesCajaChicaController.getEstadoCuentaBancaria,
 );
 router.get(
-  "/rendicion-previa",
+  "/rendicion-previa", soloCaja,
   validateQuery(reportePrevioRendicionQuerySchema),
   reportesCajaChicaController.getReportePrevio,
 );
-router.get("/rendicion/:rendicionId", reportesCajaChicaController.getReporteRendicion);
-router.get("/rendicion/:rendicionId/comprobante-diario", reportesCajaChicaController.getComprobanteDiario);
-router.get("/gasto/:gastoId/comprobante-egreso", reportesCajaChicaController.getComprobanteEgresoGasto);
+router.get("/rendicion/:rendicionId", soloCaja, reportesCajaChicaController.getReporteRendicion);
+router.get("/rendicion/:rendicionId/comprobante-diario", soloCaja, reportesCajaChicaController.getComprobanteDiario);
+router.get("/gasto/:gastoId/comprobante-egreso", soloCaja, reportesCajaChicaController.getComprobanteEgresoGasto);
 
 export default router;

@@ -1,7 +1,7 @@
 import type { Response } from "express";
 import type { AuthRequest } from "../../middleware/auth.middleware.js";
 import { HttpError } from "../../errors/http.error.js";
-import { sincronizarCorreo } from "./facturaElectronica.correo.js";
+import { iniciarSincronizacion, obtenerProgreso } from "./facturaElectronica.correo.js";
 import { conciliacionProveedores } from "./facturaElectronica.proveedores.js";
 import { facturaQuerySchema, simularQuerySchema, vincularSchema, crearProveedorSchema } from "./facturaElectronica.schema.js";
 import { facturaElectronicaService } from "./facturaElectronica.service.js";
@@ -31,9 +31,9 @@ export const facturaElectronicaController = {
   emisores: (req: AuthRequest, res: Response) =>
     responder(res, async () => facturaElectronicaService.resumenPorEmisor(facturaQuerySchema.pick({ desde: true, hasta: true, busqueda: true }).parse(req.query))),
 
-  estado: (_req: AuthRequest, res: Response) => responder(res, () => facturaElectronicaService.estadoSync()),
+  estado: (_req: AuthRequest, res: Response) => responder(res, async () => ({ ...(await facturaElectronicaService.estadoSync()), progreso: obtenerProgreso() })),
 
-  sincronizar: (_req: AuthRequest, res: Response) => responder(res, () => sincronizarCorreo()),
+  sincronizar: (_req: AuthRequest, res: Response) => responder(res, async () => iniciarSincronizacion()),
 
   conciliacion: (_req: AuthRequest, res: Response) => responder(res, () => conciliacionProveedores.obtener()),
 

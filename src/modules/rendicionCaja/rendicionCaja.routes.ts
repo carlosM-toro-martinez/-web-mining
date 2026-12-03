@@ -7,7 +7,8 @@ import {
   previewRendicionCajaQuerySchema,
   rendicionCajaQuerySchema,
 } from "./rendicionCaja.schema.js";
-import { authenticate, authorize } from "../../middleware/auth.middleware.js";
+import { authenticate } from "../../middleware/auth.middleware.js";
+import { requireModulo, requirePermiso } from "../../middleware/permiso.middleware.js";
 import { z } from "zod";
 
 const idSchema = z.object({ id: z.string().uuid() });
@@ -17,13 +18,13 @@ const router = Router();
 router.use(authenticate);
 
 // Antes de "/:id" para que Express no confunda "preview" con un id.
-router.get("/preview", validateQuery(previewRendicionCajaQuerySchema), rendicionCajaController.preview);
-router.get("/", validateQuery(rendicionCajaQuerySchema), rendicionCajaController.getAll);
-router.get("/:id", validateParams(idSchema), rendicionCajaController.getById);
+router.get("/preview", requireModulo("caja"), validateQuery(previewRendicionCajaQuerySchema), rendicionCajaController.preview);
+router.get("/", requireModulo("caja"), validateQuery(rendicionCajaQuerySchema), rendicionCajaController.getAll);
+router.get("/:id", requireModulo("caja"), validateParams(idSchema), rendicionCajaController.getById);
 
 router.post(
   "/",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.rendiciones", "crear"),
   validate(createRendicionCajaSchema),
   rendicionCajaController.create,
 );
@@ -33,14 +34,14 @@ router.post(
 // en Logística.
 router.post(
   "/:id/cerrar",
-  authorize("ADMIN", "ADMINISTRADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.rendiciones", "cerrar"),
   validateParams(idSchema),
   rendicionCajaController.cerrar,
 );
 
 router.post(
   "/:id/anular",
-  authorize("ADMIN", "ADMINISTRADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.rendiciones", "anular"),
   validateParams(idSchema),
   validate(anularRendicionCajaSchema),
   rendicionCajaController.anular,
@@ -48,7 +49,7 @@ router.post(
 
 router.delete(
   "/:id",
-  authorize("ADMIN", "ADMINISTRADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.rendiciones", "eliminar"),
   validateParams(idSchema),
   rendicionCajaController.eliminar,
 );

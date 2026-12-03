@@ -3,6 +3,7 @@ import { cajaChicaController } from "./cajaChica.controller.js";
 import { validate, validateQuery, validateParams } from "../../middleware/validate.middleware.js";
 import { createCajaChicaSchema, updateCajaChicaSchema, cajaChicaQuerySchema } from "./cajaChica.schema.js";
 import { authenticate, authorize } from "../../middleware/auth.middleware.js";
+import { requireModulo, requirePermiso } from "../../middleware/permiso.middleware.js";
 import { z } from "zod";
 
 const idSchema = z.object({
@@ -13,19 +14,19 @@ const router = Router();
 
 router.use(authenticate);
 
-router.get("/", validateQuery(cajaChicaQuerySchema), cajaChicaController.getAll);
-router.get("/:id", validateParams(idSchema), cajaChicaController.getById);
+router.get("/", requireModulo("caja"), validateQuery(cajaChicaQuerySchema), cajaChicaController.getAll);
+router.get("/:id", requireModulo("caja"), validateParams(idSchema), cajaChicaController.getById);
 
 router.post(
   "/",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.parametros", "crear"),
   validate(createCajaChicaSchema),
   cajaChicaController.create,
 );
 
 router.put(
   "/:id",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.parametros", "editar"),
   validateParams(idSchema),
   validate(updateCajaChicaSchema),
   cajaChicaController.update,
@@ -33,7 +34,7 @@ router.put(
 
 router.delete(
   "/:id",
-  authorize("ADMIN", "ADMINISTRADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.parametros", "eliminar"),
   validateParams(idSchema),
   cajaChicaController.remove,
 );

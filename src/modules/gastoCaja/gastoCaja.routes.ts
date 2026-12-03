@@ -9,7 +9,8 @@ import {
   gastoCajaQuerySchema,
   updateGastoCajaSchema,
 } from "./gastoCaja.schema.js";
-import { authenticate, authorize } from "../../middleware/auth.middleware.js";
+import { authenticate } from "../../middleware/auth.middleware.js";
+import { requireModulo, requirePermiso } from "../../middleware/permiso.middleware.js";
 import { z } from "zod";
 
 const idSchema = z.object({ id: z.string().uuid() });
@@ -36,7 +37,7 @@ router.use(authenticate);
 // detalle de gastos) desde Excel (ver gastoCajaImport.parser.ts).
 router.post(
   "/importar-excel",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.gastos", "crear"),
   upload.single("file"),
   gastoCajaController.importarDesdeExcel,
 );
@@ -44,25 +45,25 @@ router.post(
 // POST /api/gastos-caja/clasificar — misma clasificación para varios gastos.
 router.post(
   "/clasificar",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.gastos", "editar"),
   validate(clasificarGastosCajaSchema),
   gastoCajaController.clasificarVarios,
 );
 
-router.get("/proveedores", gastoCajaController.getProveedores);
-router.get("/", validateQuery(gastoCajaQuerySchema), gastoCajaController.getAll);
-router.get("/:id", validateParams(idSchema), gastoCajaController.getById);
+router.get("/proveedores", requireModulo("caja"), gastoCajaController.getProveedores);
+router.get("/", requireModulo("caja"), validateQuery(gastoCajaQuerySchema), gastoCajaController.getAll);
+router.get("/:id", requireModulo("caja"), validateParams(idSchema), gastoCajaController.getById);
 
 router.post(
   "/",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.gastos", "crear"),
   validate(createGastoCajaSchema),
   gastoCajaController.create,
 );
 
 router.put(
   "/:id",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.gastos", "editar"),
   validateParams(idSchema),
   validate(updateGastoCajaSchema),
   gastoCajaController.update,
@@ -70,7 +71,7 @@ router.put(
 
 router.post(
   "/:id/anular",
-  authorize("ADMIN", "ADMINISTRADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.gastos", "anular"),
   validateParams(idSchema),
   validate(anularGastoCajaSchema),
   gastoCajaController.anular,

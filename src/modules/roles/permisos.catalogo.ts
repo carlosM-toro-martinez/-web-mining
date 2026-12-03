@@ -261,6 +261,66 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
     ],
   },
   {
+    clave: "caja",
+    nombre: "Caja Chica",
+    // "Ver" de cada recurso controla qué pantallas y opciones del menú aparecen.
+    // Los datos de consulta de Caja Chica solo se entregan a quien tenga al menos
+    // un permiso "caja.*" (las pantallas comparten catálogos); las acciones que
+    // modifican datos son granulares. Reiniciar datos transaccionales y los
+    // ajustes de contabilidad siguen siendo solo de ADMIN.
+    recursos: [
+      {
+        clave: "caja.parametros",
+        nombre: "Parámetros",
+        descripcion:
+          "Cajas, cuentas bancarias, centros de costo, funciones de gasto, cuentas contables, partidas y comprobantes configurables. Crear/Editar los modifica; Eliminar los borra.",
+        acciones: [
+          VER, CREAR, EDITAR, ELIMINAR,
+          { clave: "retenciones", nombre: "Crear y editar conceptos de retención" },
+        ],
+      },
+      {
+        clave: "caja.gastos",
+        nombre: "Gastos",
+        descripcion: "Crear incluye la carga masiva desde Excel; Editar incluye clasificar varios gastos a la vez.",
+        acciones: [VER, CREAR, EDITAR, { clave: "anular", nombre: "Anular gasto" }],
+      },
+      {
+        clave: "caja.saldos",
+        nombre: "Saldos y movimientos",
+        descripcion: "Movimientos de banco y de fondo de la caja, remesas y cuadre de saldos.",
+        acciones: [
+          VER,
+          { clave: "registrar", nombre: "Registrar movimientos y remesas" },
+          { clave: "anular", nombre: "Anular movimientos de banco" },
+          { clave: "cuadre", nombre: "Cuadrar saldos" },
+        ],
+      },
+      {
+        clave: "caja.presupuestos",
+        nombre: "Presupuesto",
+        descripcion: "Crear incluye duplicar un presupuesto.",
+        acciones: [VER, CREAR, EDITAR, ELIMINAR],
+      },
+      {
+        clave: "caja.rendiciones",
+        nombre: "Rendiciones",
+        descripcion: "Cerrar y anular fijan el estado final de los gastos de la rendición.",
+        acciones: [
+          VER, CREAR,
+          { clave: "cerrar", nombre: "Cerrar rendición" },
+          { clave: "anular", nombre: "Anular rendición" },
+          ELIMINAR,
+        ],
+      },
+      {
+        clave: "caja.reportes",
+        nombre: "Reportes",
+        acciones: [VER],
+      },
+    ],
+  },
+  {
     clave: "sistema",
     nombre: "Sistema",
     recursos: [

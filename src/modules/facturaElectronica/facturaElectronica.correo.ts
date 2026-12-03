@@ -18,7 +18,33 @@ export interface ResultadoSync {
   fallidos: Array<{ uid: number; asunto: string; motivo: string }>;
 }
 
+// Avance de la lectura en curso (o de la última terminada); lo consulta la pantalla mientras corre
+export interface ProgresoSync {
+  enCurso: boolean;
+  total: number;
+  revisados: number;
+  facturasNuevas: number;
+  anulaciones: number;
+  fallidos: number;
+  iniciadoAt: string;
+  terminadoAt: string | null;
+  error: string | null;
+}
+
 let enCurso = false;
+let progreso: ProgresoSync | null = null;
+
+export const obtenerProgreso = (): ProgresoSync | null => (progreso ? { ...progreso } : null);
+
+// Lanza la lectura sin esperarla: la primera vez son cientos de correos y tarda minutos
+export function iniciarSincronizacion(): ProgresoSync {
+  if (!process.env.FACTURAS_IMAP_USER || !process.env.FACTURAS_IMAP_PASSWORD) {
+    throw new HttpError("El correo de facturas no está configurado (faltan FACTURAS_IMAP_USER y FACTURAS_IMAP_PASSWORD)", 409);
+  }
+  if (enCurso) return obtenerProgreso()!;
+  sincronizarCorreo().catch((error: unknown) => console.error("[facturas] lectura del correo:", (error as Error).message));
+  return obtenerProgreso()!;
+}
 
 // Una misma función procesa cada correo, venga del buzón o de un archivo .eml
 export async function procesarCorreo(correo: ParsedMail, recibidoAt: Date | null) {
@@ -45,6 +71,7 @@ export async function sincronizarCorreo(): Promise<ResultadoSync> {
   if (!usuario || !clave) throw new HttpError("El correo de facturas no está configurado (faltan FACTURAS_IMAP_USER y FACTURAS_IMAP_PASSWORD)", 409);
   if (enCurso) throw new HttpError("Ya hay una lectura del correo en curso", 409);
   enCurso = true;
+  progreso = { enCurso: true, total: 0, revisados: 0, facturasNuevas: 0, anulaciones: 0, fallidos: 0, iniciadoAt: new Date().toISOString(), terminadoAt: null, error: null };
 
   const resultado: ResultadoSync = { revisados: 0, facturasNuevas: 0, repetidas: 0, anulaciones: 0, ignorados: 0, fallidos: [] };
   const cliente = new ImapFlow({
@@ -62,6 +89,7 @@ export async function sincronizarCorreo(): Promise<ResultadoSync> {
       const encontrados = (await cliente.search({ from: REMITENTE, uid: `${estado.ultimoUid + 1}:*` }, { uid: true })) || [];
       const uids = encontrados.filter((u) => u > estado.ultimoUid).sort((a, b) => a - b);
       let ultimo = estado.ultimoUid;
+      progreso.total = uids.length;
       for (const uid of uids) {
         resultado.revisados += 1;
         try {
@@ -78,6 +106,10 @@ export async function sincronizarCorreo(): Promise<ResultadoSync> {
           resultado.fallidos.push({ uid, asunto: "", motivo: (error as Error).message });
         }
         ultimo = uid;
+        progreso.revisados = resultado.revisados;
+        progreso.facturasNuevas = resultado.facturasNuevas;
+        progreso.anulaciones = resultado.anulaciones;
+        progreso.fallidos = resultado.fallidos.length;
       }
       await facturaElectronicaService.vincularProveedores();
       await prisma.facturaCorreoSync.update({
@@ -94,12 +126,17 @@ export async function sincronizarCorreo(): Promise<ResultadoSync> {
     return resultado;
   } catch (error) {
     const mensaje = (error as Error).message || "Error al conectar con el correo";
+    if (progreso) progreso.error = mensaje;
     await prisma.facturaCorreoSync
       .upsert({ where: { id: 1 }, create: { id: 1, ultimoError: mensaje }, update: { ultimoError: mensaje } })
       .catch(() => undefined);
     throw error instanceof HttpError ? error : new HttpError(`No se pudo leer el correo: ${mensaje}`, 502);
   } finally {
     enCurso = false;
+    if (progreso) {
+      progreso.enCurso = false;
+      progreso.terminadoAt = new Date().toISOString();
+    }
     await cliente.logout().catch(() => undefined);
   }
 }

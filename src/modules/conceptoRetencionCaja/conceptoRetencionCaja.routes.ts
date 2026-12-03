@@ -6,7 +6,8 @@ import {
   updateConceptoRetencionCajaSchema,
   conceptoRetencionCajaQuerySchema,
 } from "./conceptoRetencionCaja.schema.js";
-import { authenticate, authorize } from "../../middleware/auth.middleware.js";
+import { authenticate } from "../../middleware/auth.middleware.js";
+import { requireModulo, requirePermiso } from "../../middleware/permiso.middleware.js";
 import { z } from "zod";
 
 const idSchema = z.object({
@@ -17,19 +18,19 @@ const router = Router();
 
 router.use(authenticate);
 
-router.get("/", validateQuery(conceptoRetencionCajaQuerySchema), conceptoRetencionCajaController.getAll);
-router.get("/:id", validateParams(idSchema), conceptoRetencionCajaController.getById);
+router.get("/", requireModulo("caja"), validateQuery(conceptoRetencionCajaQuerySchema), conceptoRetencionCajaController.getAll);
+router.get("/:id", requireModulo("caja"), validateParams(idSchema), conceptoRetencionCajaController.getById);
 
 router.post(
   "/",
-  authorize("ADMIN", "SUPERINTENDENTE"),
+  requirePermiso("caja.parametros", "retenciones"),
   validate(createConceptoRetencionCajaSchema),
   conceptoRetencionCajaController.create,
 );
 
 router.put(
   "/:id",
-  authorize("ADMIN", "SUPERINTENDENTE"),
+  requirePermiso("caja.parametros", "retenciones"),
   validateParams(idSchema),
   validate(updateConceptoRetencionCajaSchema),
   conceptoRetencionCajaController.update,

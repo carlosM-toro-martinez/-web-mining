@@ -7,7 +7,8 @@ import {
   presupuestoCajaQuerySchema,
   updatePresupuestoCajaSchema,
 } from "./presupuestoCaja.schema.js";
-import { authenticate, authorize } from "../../middleware/auth.middleware.js";
+import { authenticate } from "../../middleware/auth.middleware.js";
+import { requireModulo, requirePermiso } from "../../middleware/permiso.middleware.js";
 import { z } from "zod";
 
 const idSchema = z.object({ id: z.coerce.number().int().positive() });
@@ -16,19 +17,19 @@ const router = Router();
 
 router.use(authenticate);
 
-router.get("/", validateQuery(presupuestoCajaQuerySchema), presupuestoCajaController.getAll);
-router.get("/:id", validateParams(idSchema), presupuestoCajaController.getById);
+router.get("/", requireModulo("caja"), validateQuery(presupuestoCajaQuerySchema), presupuestoCajaController.getAll);
+router.get("/:id", requireModulo("caja"), validateParams(idSchema), presupuestoCajaController.getById);
 
 router.post(
   "/",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.presupuestos", "crear"),
   validate(createPresupuestoCajaSchema),
   presupuestoCajaController.create,
 );
 
 router.put(
   "/:id",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.presupuestos", "editar"),
   validateParams(idSchema),
   validate(updatePresupuestoCajaSchema),
   presupuestoCajaController.update,
@@ -36,14 +37,14 @@ router.put(
 
 router.delete(
   "/:id",
-  authorize("ADMIN", "ADMINISTRADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.presupuestos", "eliminar"),
   validateParams(idSchema),
   presupuestoCajaController.remove,
 );
 
 router.post(
   "/:id/duplicar",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.presupuestos", "crear"),
   validateParams(idSchema),
   validate(duplicarPresupuestoCajaSchema),
   presupuestoCajaController.duplicar,

@@ -6,7 +6,8 @@ import {
   updateComprobanteGastoCajaSchema,
   comprobanteGastoCajaQuerySchema,
 } from "./comprobanteGastoCaja.schema.js";
-import { authenticate, authorize } from "../../middleware/auth.middleware.js";
+import { authenticate } from "../../middleware/auth.middleware.js";
+import { requireModulo, requirePermiso } from "../../middleware/permiso.middleware.js";
 import { z } from "zod";
 
 const idSchema = z.object({
@@ -17,19 +18,19 @@ const router = Router();
 
 router.use(authenticate);
 
-router.get("/", validateQuery(comprobanteGastoCajaQuerySchema), comprobanteGastoCajaController.getAll);
-router.get("/:id", validateParams(idSchema), comprobanteGastoCajaController.getById);
+router.get("/", requireModulo("caja"), validateQuery(comprobanteGastoCajaQuerySchema), comprobanteGastoCajaController.getAll);
+router.get("/:id", requireModulo("caja"), validateParams(idSchema), comprobanteGastoCajaController.getById);
 
 router.post(
   "/",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.parametros", "crear"),
   validate(createComprobanteGastoCajaSchema),
   comprobanteGastoCajaController.create,
 );
 
 router.put(
   "/:id",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.parametros", "editar"),
   validateParams(idSchema),
   validate(updateComprobanteGastoCajaSchema),
   comprobanteGastoCajaController.update,
@@ -37,7 +38,7 @@ router.put(
 
 router.delete(
   "/:id",
-  authorize("ADMIN", "ADMINISTRADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.parametros", "eliminar"),
   validateParams(idSchema),
   comprobanteGastoCajaController.remove,
 );

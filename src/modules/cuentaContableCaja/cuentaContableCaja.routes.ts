@@ -6,7 +6,8 @@ import {
   updateCuentaContableCajaSchema,
   cuentaContableCajaQuerySchema,
 } from "./cuentaContableCaja.schema.js";
-import { authenticate, authorize } from "../../middleware/auth.middleware.js";
+import { authenticate } from "../../middleware/auth.middleware.js";
+import { requireModulo, requirePermiso } from "../../middleware/permiso.middleware.js";
 import { z } from "zod";
 
 const idSchema = z.object({
@@ -17,19 +18,19 @@ const router = Router();
 
 router.use(authenticate);
 
-router.get("/", validateQuery(cuentaContableCajaQuerySchema), cuentaContableCajaController.getAll);
-router.get("/:id", validateParams(idSchema), cuentaContableCajaController.getById);
+router.get("/", requireModulo("caja"), validateQuery(cuentaContableCajaQuerySchema), cuentaContableCajaController.getAll);
+router.get("/:id", requireModulo("caja"), validateParams(idSchema), cuentaContableCajaController.getById);
 
 router.post(
   "/",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.parametros", "crear"),
   validate(createCuentaContableCajaSchema),
   cuentaContableCajaController.create,
 );
 
 router.put(
   "/:id",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.parametros", "editar"),
   validateParams(idSchema),
   validate(updateCuentaContableCajaSchema),
   cuentaContableCajaController.update,
@@ -37,7 +38,7 @@ router.put(
 
 router.delete(
   "/:id",
-  authorize("ADMIN", "ADMINISTRADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.parametros", "eliminar"),
   validateParams(idSchema),
   cuentaContableCajaController.remove,
 );

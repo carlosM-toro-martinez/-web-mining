@@ -5,17 +5,18 @@ import {
   createMovimientoFondoCajaSchema,
   movimientoFondoCajaQuerySchema,
 } from "./movimientoFondoCaja.schema.js";
-import { authenticate, authorize } from "../../middleware/auth.middleware.js";
+import { authenticate } from "../../middleware/auth.middleware.js";
+import { requireModulo, requirePermiso } from "../../middleware/permiso.middleware.js";
 
 const router = Router();
 
 router.use(authenticate);
 
-router.get("/", validateQuery(movimientoFondoCajaQuerySchema), movimientoFondoCajaController.getAll);
+router.get("/", requireModulo("caja"), validateQuery(movimientoFondoCajaQuerySchema), movimientoFondoCajaController.getAll);
 
 router.post(
   "/",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.saldos", "registrar"),
   validate(createMovimientoFondoCajaSchema),
   movimientoFondoCajaController.create,
 );

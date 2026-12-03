@@ -9,24 +9,25 @@ import {
   movimientoBancoCajaQuerySchema,
   vincularPresupuestoSchema,
 } from "./movimientoBancoCaja.schema.js";
-import { authenticate, authorize } from "../../middleware/auth.middleware.js";
+import { authenticate } from "../../middleware/auth.middleware.js";
+import { requireModulo, requirePermiso } from "../../middleware/permiso.middleware.js";
 
 const router = Router();
 
 router.use(authenticate);
 
-router.get("/", validateQuery(movimientoBancoCajaQuerySchema), movimientoBancoCajaController.getAll);
+router.get("/", requireModulo("caja"), validateQuery(movimientoBancoCajaQuerySchema), movimientoBancoCajaController.getAll);
 
 router.post(
   "/",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.saldos", "registrar"),
   validate(createMovimientoBancoCajaSchema),
   movimientoBancoCajaController.create,
 );
 
 router.patch(
   "/:id/presupuesto",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.saldos", "registrar"),
   validateParams(z.object({ id: z.string().uuid() })),
   validate(vincularPresupuestoSchema),
   movimientoBancoCajaController.vincularPresupuesto,
@@ -34,7 +35,7 @@ router.patch(
 
 router.post(
   "/:id/remesa",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.saldos", "registrar"),
   validateParams(z.object({ id: z.string().uuid() })),
   validate(remesaRapidaSchema),
   movimientoBancoCajaController.crearRemesa,
@@ -42,7 +43,7 @@ router.post(
 
 router.post(
   "/:id/anular",
-  authorize("ADMIN", "ADMINISTRADOR", "CONTADOR", "SUPERINTENDENTE"),
+  requirePermiso("caja.saldos", "anular"),
   validateParams(z.object({ id: z.string().uuid() })),
   validate(anularMovimientoBancoCajaSchema),
   movimientoBancoCajaController.anular,
