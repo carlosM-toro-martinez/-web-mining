@@ -3,6 +3,7 @@ import http from "http";
 import app from "./app.js";
 import { initSocket } from "./config/socket.js";
 import { seedLogistica } from "./seedLogistica.js";
+import { iniciarLecturaPeriodica } from "./modules/facturaElectronica/facturaElectronica.correo.js";
 
 const PORT = process.env.PORT || 3000;
 
@@ -21,4 +22,5 @@ await seedLogistica();
 
 server.listen(PORT, () => {
   console.log(`🚀 Server running on port ${PORT}`);
+  iniciarLecturaPeriodica();
 });

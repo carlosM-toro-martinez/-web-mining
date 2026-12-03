@@ -1,0 +1,48 @@
+import type { Response } from "express";
+import type { AuthRequest } from "../../middleware/auth.middleware.js";
+import { HttpError } from "../../errors/http.error.js";
+import { sincronizarCorreo } from "./facturaElectronica.correo.js";
+import { facturaQuerySchema } from "./facturaElectronica.schema.js";
+import { facturaElectronicaService } from "./facturaElectronica.service.js";
+
+function responder<T>(res: Response, accion: () => Promise<T>) {
+  return accion().then(
+    (data) => res.json({ success: true, data }),
+    (error: unknown) => {
+      const status = error instanceof HttpError ? error.statusCode : 500;
+      res.status(status).json({ success: false, error: (error as Error).message });
+    },
+  );
+}
+
+export const facturaElectronicaController = {
+  // req.query es de solo lectura en Express 5: se interpreta aquí
+  async listar(req: AuthRequest, res: Response) {
+    try {
+      const { facturas, meta } = await facturaElectronicaService.listar(facturaQuerySchema.parse(req.query));
+      res.json({ success: true, data: facturas, meta });
+    } catch (error) {
+      const status = error instanceof HttpError ? error.statusCode : 400;
+      res.status(status).json({ success: false, error: (error as Error).message });
+    }
+  },
+
+  emisores: (req: AuthRequest, res: Response) =>
+    responder(res, async () => facturaElectronicaService.resumenPorEmisor(facturaQuerySchema.pick({ desde: true, hasta: true, busqueda: true }).parse(req.query))),
+
+  estado: (_req: AuthRequest, res: Response) => responder(res, () => facturaElectronicaService.estadoSync()),
+
+  sincronizar: (_req: AuthRequest, res: Response) => responder(res, () => sincronizarCorreo()),
+
+  async pdf(req: AuthRequest, res: Response) {
+    try {
+      const { pdf, nombre } = await facturaElectronicaService.obtenerPdf(String(req.params.id));
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `inline; filename="${nombre}"`);
+      res.send(pdf);
+    } catch (error) {
+      const status = error instanceof HttpError ? error.statusCode : 500;
+      res.status(status).json({ success: false, error: (error as Error).message });
+    }
+  },
+};

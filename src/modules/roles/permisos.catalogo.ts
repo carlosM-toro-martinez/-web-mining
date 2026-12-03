@@ -247,6 +247,13 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
           { clave: "anular", nombre: "Anular" },
         ],
       },
+      {
+        clave: "pagos.facturas",
+        nombre: "Facturas electrónicas (SIAT)",
+        descripcion:
+          "Facturas y anulaciones que llegan por correo desde el SIAT. Ver = consultarlas por proveedor; Sincronizar = leer el correo en ese momento.",
+        acciones: [VER, { clave: "sincronizar", nombre: "Leer el correo ahora" }],
+      },
     ],
   },
   {

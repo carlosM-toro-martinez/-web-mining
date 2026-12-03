@@ -49,8 +49,8 @@ export const solicitudPagoController = {
     return responder(
       res,
       async () => {
-        const { anio, mes } = solicitudQuerySchema.pick({ anio: true, mes: true }).parse(req.query);
-        return solicitudPagoService.getResumen(anio, mes);
+        const rango = solicitudQuerySchema.pick({ anio: true, mes: true, desde: true, hasta: true }).parse(req.query);
+        return solicitudPagoService.getResumen(rango);
       },
       { lectura: true },
     );

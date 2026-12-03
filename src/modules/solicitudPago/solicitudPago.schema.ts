@@ -44,6 +44,8 @@ const baseSolicitud = {
   cuenta: z.string().trim().max(80).optional().nullable(),
   items: z.array(itemSolicitudSchema).min(1, "Agrega al menos un ítem"),
   firmas: firmasTextoSchema.optional(),
+  // true = estos nombres de "Solicitado por" y firmas pasan a ser los de las próximas solicitudes
+  guardarFirmantes: z.boolean().optional(),
   tipoDocumento: z.enum(TIPOS_DOCUMENTO).optional().nullable(),
   numeroFactura: z.string().trim().max(120).optional().nullable(),
   estadoEntrega: z.enum(["PENDIENTE", "EN_EJECUCION", "COMPLETADO"]).optional(),
@@ -95,10 +97,18 @@ export const tipoFirmaParamSchema = z.object({
   tipo: z.enum(["REVISADO", "VISTO_BUENO", "ADMINISTRADOR"]),
 });
 
+const fechaRango = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida (AAAA-MM-DD)")
+  .optional();
+
 export const solicitudQuerySchema = z
   .object({
     anio: z.coerce.number().int().min(2000).max(2100).optional(),
     mes: z.coerce.number().int().min(1).max(12).optional(),
+    // Rango de fechas (AAAA-MM-DD), ambos extremos incluidos
+    desde: fechaRango,
+    hasta: fechaRango,
     estado: z.enum(["BORRADOR", "SOLICITADA", "PAGADA", "ANULADA"]).optional(),
     // PENDIENTE = todavía sin factura ni recibo (excluye las anuladas)
     factura: z.enum(["PENDIENTE", ...TIPOS_DOCUMENTO]).optional(),

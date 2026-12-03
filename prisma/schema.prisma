@@ -202,15 +202,17 @@ model Movimiento {
 }
 
 model Proveedor {
-  id          Int      @id @default(autoincrement())
-  nombre      String
-  contacto    String?
-  lugar       String?
-  nit         String?
-  razonSocial String?
-  compras     Compra[]
-  pedidos     Pedido[]
-  solicitudesPago SolicitudPago[]
+  id                   Int                  @id @default(autoincrement())
+  nombre               String
+  contacto             String?
+  lugar                String?
+  nit                  String?
+  razonSocial          String?
+  compras              Compra[]
+  pedidos              Pedido[]
+  solicitudesPago      SolicitudPago[]
+  cuentas              ProveedorCuenta[]
+  facturasElectronicas FacturaElectronica[]
 }
 
 model Pedido {
@@ -234,29 +236,29 @@ model PedidoItem {
 }
 
 model Compra {
-  id                String           @id @default(uuid())
-  proveedorId       Int
-  estado            EstadoCompra
-  createdAt         DateTime         @default(now())
-  observacion       String?
-  recibidoAt        DateTime?
-  usuarioRecibidoId Int?
-  usuarioRegistroId Int
-  numeroFactura     String?
+  id                    String               @id @default(uuid())
+  proveedorId           Int
+  estado                EstadoCompra
+  createdAt             DateTime             @default(now())
+  observacion           String?
+  recibidoAt            DateTime?
+  usuarioRecibidoId     Int?
+  usuarioRegistroId     Int
+  numeroFactura         String?
   // null = el documento todavía no se registró; SIN_DOCUMENTO = se confirmó que no hay.
   // numeroFactura guarda el número tanto de la factura como del recibo.
   tipoDocumento         TipoDocumentoCompra?
   documentoRegistradoAt DateTime?
-  descuento         Decimal          @default(0) @db.Decimal(5, 2)
-  fechaOperacion    DateTime?
-  tieneIva          Boolean          @default(true)
-  esGasEspecial     Boolean?
-  anulacion         AnulacionCompra?
-  solicitudesPago   SolicitudPago[]
-  proveedor         Proveedor        @relation(fields: [proveedorId], references: [id])
-  usuarioRecibe     User?            @relation("UsuarioRecibe", fields: [usuarioRecibidoId], references: [id])
-  usuarioRegistro   User             @relation("UsuarioRegistro", fields: [usuarioRegistroId], references: [id])
-  items             CompraItem[]
+  descuento             Decimal              @default(0) @db.Decimal(5, 2)
+  fechaOperacion        DateTime?
+  tieneIva              Boolean              @default(true)
+  esGasEspecial         Boolean?
+  anulacion             AnulacionCompra?
+  solicitudesPago       SolicitudPago[]
+  proveedor             Proveedor            @relation(fields: [proveedorId], references: [id])
+  usuarioRecibe         User?                @relation("UsuarioRecibe", fields: [usuarioRecibidoId], references: [id])
+  usuarioRegistro       User                 @relation("UsuarioRegistro", fields: [usuarioRegistroId], references: [id])
+  items                 CompraItem[]
 }
 
 model CompraItem {
@@ -1184,20 +1186,20 @@ model CuentaBancariaCaja {
 }
 
 model PresupuestoCaja {
-  id        Int                      @id @default(autoincrement())
-  cajaId    Int
-  anio      Int
-  mes       Int
-  nombre    String
-  activo    Boolean                  @default(true)
+  id           Int                      @id @default(autoincrement())
+  cajaId       Int
+  anio         Int
+  mes          Int
+  nombre       String
+  activo       Boolean                  @default(true)
   // "Otros gastos": la remesa que existe sola cada mes para los gastos que no
   // estaban presupuestados. No recibe dinero del banco.
-  esPorDefecto Boolean                @default(false)
-  createdAt DateTime                 @default(now())
-  partidas  PartidaPresupuestoCaja[]
+  esPorDefecto Boolean                  @default(false)
+  createdAt    DateTime                 @default(now())
+  partidas     PartidaPresupuestoCaja[]
   // Ingresos del banco que trajeron esta remesa (puede llegar en partes).
-  ingresos  MovimientoBancoCaja[]
-  caja      CajaChica                @relation(fields: [cajaId], references: [id])
+  ingresos     MovimientoBancoCaja[]
+  caja         CajaChica                @relation(fields: [cajaId], references: [id])
 
   @@index([cajaId, anio, mes])
 }
@@ -1671,4 +1673,78 @@ model SolicitudPagoFirma {
   solicitud     SolicitudPago      @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
 
   @@unique([solicitudId, tipo])
+}
+
+// Cuentas bancarias de un proveedor, para no escribirlas en cada solicitud de pago.
+// Se guardan solas al registrar una solicitud; la última usada sale primero.
+model ProveedorCuenta {
+  id          Int       @id @default(autoincrement())
+  proveedorId Int
+  banco       String
+  cuenta      String
+  ultimoUso   DateTime  @default(now())
+  proveedor   Proveedor @relation(fields: [proveedorId], references: [id], onDelete: Cascade)
+
+  @@unique([proveedorId, banco, cuenta])
+  @@index([proveedorId])
+}
+
+// Quién solicita y quién firma por defecto en las solicitudes de pago de cada empresa
+model SolicitudPagoConfig {
+  empresa       String   @id
+  solicitadoPor String   @default("")
+  firmas        Json     @default("{}")
+  updatedAt     DateTime @updatedAt
+}
+
+// ── Facturas electrónicas (SIAT) leídas del correo ──────────────────────────
+enum EstadoFacturaElectronica {
+  VIGENTE
+  ANULADA
+}
+
+model FacturaElectronica {
+  id                    String                   @id @default(uuid())
+  // Código único de la factura (CUF): evita registrar dos veces la misma
+  cuf                   String                   @unique
+  nitEmisor             String
+  razonSocialEmisor     String
+  numeroFactura         Int
+  fechaEmision          DateTime
+  nitComprador          String
+  razonSocialComprador  String
+  montoTotal            Decimal                  @db.Decimal(14, 2)
+  codigoDocumentoSector Int                      @default(1)
+  estado                EstadoFacturaElectronica @default(VIGENTE)
+  anuladaAt             DateTime?
+  // Líneas de la factura tal como vienen en el XML
+  detalle               Json                     @default("[]")
+  xml                   String?
+  pdf                   Bytes?
+  // Proveedor del sistema con el mismo NIT, si existe
+  proveedorId           Int?
+  proveedor             Proveedor?               @relation(fields: [proveedorId], references: [id], onDelete: SetNull)
+  correoRecibidoAt      DateTime?
+  createdAt             DateTime                 @default(now())
+
+  @@index([nitEmisor])
+  @@index([fechaEmision])
+  @@index([proveedorId])
+}
+
+// Avisos de anulación que llegaron al correo (pueden llegar antes que la factura)
+model FacturaElectronicaAnulacion {
+  cuf           String   @id
+  numeroFactura Int?
+  anuladaAt     DateTime
+  createdAt     DateTime @default(now())
+}
+
+// Estado de la lectura del correo (una sola fila)
+model FacturaCorreoSync {
+  id           Int       @id @default(1)
+  ultimoUid    Int       @default(0)
+  ultimaSyncAt DateTime?
+  ultimoError  String?
+  updatedAt    DateTime  @updatedAt
 }

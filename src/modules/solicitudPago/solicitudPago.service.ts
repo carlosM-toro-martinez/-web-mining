@@ -21,6 +21,41 @@ const ETIQUETA_FIRMA: Record<TipoFirma, string> = {
   ADMINISTRADOR: "Administración",
 };
 
+// La cuenta usada queda guardada en el proveedor para la próxima solicitud (si falla, no frena la solicitud)
+async function recordarCuenta(proveedorId?: number | null, banco?: string | null, cuenta?: string | null) {
+  const b = banco?.trim();
+  const c = cuenta?.trim();
+  if (!proveedorId || !b || !c) return;
+  try {
+    await prisma.proveedorCuenta.upsert({
+      where: { proveedorId_banco_cuenta: { proveedorId, banco: b, cuenta: c } },
+      update: { ultimoUso: new Date() },
+      create: { proveedorId, banco: b, cuenta: c },
+    });
+  } catch (error) {
+    logger.warn({ error, proveedorId }, "No se pudo guardar la cuenta del proveedor");
+  }
+}
+
+// Firmantes por defecto: lo que se marcó como predeterminado (si falla, no frena la solicitud)
+async function guardarFirmantes(data: { solicitadoPor: string; firmas?: Partial<Record<TipoFirma, { nombre: string; cargo?: string | null | undefined } | undefined>> | undefined; guardarFirmantes?: boolean | undefined }) {
+  if (!data.guardarFirmantes) return;
+  try {
+    const firmas: Record<string, { nombre: string; cargo: string | null }> = {};
+    for (const tipo of TIPOS_FIRMA) {
+      const f = data.firmas?.[tipo];
+      if (f) firmas[tipo] = { nombre: f.nombre, cargo: f.cargo ?? null };
+    }
+    await prisma.solicitudPagoConfig.upsert({
+      where: { empresa: EMPRESA_SOLICITUDES },
+      update: { solicitadoPor: data.solicitadoPor, firmas },
+      create: { empresa: EMPRESA_SOLICITUDES, solicitadoPor: data.solicitadoPor, firmas },
+    });
+  } catch (error) {
+    logger.warn({ error }, "No se pudieron guardar los firmantes por defecto");
+  }
+}
+
 const incluir = {
   items: { orderBy: { orden: "asc" } },
   firmas: true,
@@ -41,6 +76,20 @@ const ordenFirmas = (a: { tipo: string }, b: { tipo: string }) =>
 
 function conFirmasOrdenadas<T extends { firmas: Array<{ tipo: string }> }>(solicitud: T): T {
   return { ...solicitud, firmas: [...solicitud.firmas].sort(ordenFirmas) };
+}
+
+// Filtro por mes (anio/mes) o por rango de fechas (desde/hasta, ambos días incluidos)
+function filtroPeriodo(q: { anio?: number | undefined; mes?: number | undefined; desde?: string | undefined; hasta?: string | undefined }) {
+  const filtro: Prisma.SolicitudPagoWhereInput = {};
+  if (q.anio) filtro.anio = q.anio;
+  if (q.mes) filtro.mes = q.mes;
+  if (q.desde || q.hasta) {
+    filtro.fecha = {
+      ...(q.desde ? { gte: new Date(`${q.desde}T00:00:00.000Z`) } : {}),
+      ...(q.hasta ? { lte: new Date(`${q.hasta}T23:59:59.999Z`) } : {}),
+    };
+  }
+  return filtro;
 }
 
 function anioMes(fecha: Date) {
@@ -100,6 +149,8 @@ export const solicitudPagoService = {
       where: { empresa: EMPRESA_SOLICITUDES, anio, mes },
       _max: { numero: true },
     });
+    // Primero lo que se dejó como predeterminado; si no hay, lo de la última solicitud
+    const config = await prisma.solicitudPagoConfig.findUnique({ where: { empresa: EMPRESA_SOLICITUDES } });
     const ultima = await prisma.solicitudPago.findFirst({
       where: { empresa: EMPRESA_SOLICITUDES },
       orderBy: { createdAt: "desc" },
@@ -107,10 +158,13 @@ export const solicitudPagoService = {
     });
     const firmas: Record<string, { nombre: string; cargo: string | null }> = {};
     for (const firma of ultima?.firmas ?? []) firmas[firma.tipo] = { nombre: firma.nombre, cargo: firma.cargo };
+    const guardadas = (config?.firmas ?? {}) as Record<string, { nombre: string; cargo: string | null }>;
+    for (const [tipo, firma] of Object.entries(guardadas)) if (firma?.nombre) firmas[tipo] = firma;
     return {
       siguienteNumero: (max._max.numero ?? 0) + 1,
-      solicitadoPor: ultima?.solicitadoPor ?? "",
+      solicitadoPor: config?.solicitadoPor || ultima?.solicitadoPor || "",
       firmas,
+      predeterminadosGuardados: Boolean(config),
     };
   },
 
@@ -178,6 +232,8 @@ export const solicitudPagoService = {
           });
         });
         await registrar(userId, "CREATE_SOLICITUD_PAGO", { solicitudId: creada.id, numero: creada.numero, anio, mes, total: Number(total) });
+        await recordarCuenta(data.proveedorId, data.banco, data.cuenta);
+        await guardarFirmantes(data);
         logger.info({ userId, solicitudId: creada.id, action: "CREATE_SOLICITUD_PAGO" }, "Solicitud de pago creada");
         return conFirmasOrdenadas(creada);
       } catch (error) {
@@ -268,6 +324,8 @@ export const solicitudPagoService = {
       });
     });
 
+    await recordarCuenta(data.proveedorId, data.banco, data.cuenta);
+    await guardarFirmantes(data);
     await registrar(userId, "UPDATE_SOLICITUD_PAGO", { solicitudId: id, numero: actualizada.numero, total: Number(total) });
     return conFirmasOrdenadas(actualizada);
   },
@@ -275,8 +333,7 @@ export const solicitudPagoService = {
   async getSolicitudes(query: SolicitudQueryDTO) {
     const where: Prisma.SolicitudPagoWhereInput = { empresa: EMPRESA_SOLICITUDES };
     const and: Prisma.SolicitudPagoWhereInput[] = [];
-    if (query.anio) where.anio = query.anio;
-    if (query.mes) where.mes = query.mes;
+    Object.assign(where, filtroPeriodo(query));
     if (query.estado) where.estado = query.estado;
     if (query.entrega) where.estadoEntrega = query.entrega;
     if (query.factura === "PENDIENTE") and.push({ tipoDocumento: null, estado: { not: "ANULADA" } });
@@ -323,10 +380,8 @@ export const solicitudPagoService = {
   },
 
   // Contadores del tablero del mes: cuántas hay en cada estado y cuánto dinero representan
-  async getResumen(anio?: number, mes?: number) {
-    const where: Prisma.SolicitudPagoWhereInput = { empresa: EMPRESA_SOLICITUDES };
-    if (anio) where.anio = anio;
-    if (mes) where.mes = mes;
+  async getResumen(rango: { anio?: number | undefined; mes?: number | undefined; desde?: string | undefined; hasta?: string | undefined } = {}) {
+    const where: Prisma.SolicitudPagoWhereInput = { empresa: EMPRESA_SOLICITUDES, ...filtroPeriodo(rango) };
     const [porEstado, pagadasSinDocumento, entregaPendiente] = await Promise.all([
       prisma.solicitudPago.groupBy({ by: ["estado"], where, _count: { _all: true }, _sum: { total: true } }),
       prisma.solicitudPago.count({ where: { ...where, estado: "PAGADA", tipoDocumento: null } }),
@@ -349,48 +404,29 @@ export const solicitudPagoService = {
     };
   },
 
-  // Beneficiarios para autocompletar: primero los de solicitudes anteriores (traen banco y cuenta)
-  // y después los proveedores del sistema
+  // Beneficiarios = proveedores del sistema, con las cuentas bancarias que ya se les usó
   async getBeneficiarios(search?: string) {
     const texto = search ? { contains: search, mode: "insensitive" as const } : undefined;
-    const previas = await prisma.solicitudPago.findMany({
-      where: {
-        empresa: EMPRESA_SOLICITUDES,
-        ...(texto ? { OR: [{ beneficiarioNombre: texto }, { beneficiarioNit: texto }] } : {}),
-      },
-      orderBy: { createdAt: "desc" },
-      select: { beneficiarioNombre: true, beneficiarioNit: true, banco: true, cuenta: true, proveedorId: true },
-      take: 300,
-    });
-    const claves = new Set<string>();
-    const clave = (nombre: string, nit?: string | null) => (nit ? `nit:${nit.replace(/\D/g, "")}` : `nom:${nombre.trim().toLowerCase()}`);
-    const lista: Array<{ nombre: string; nit: string | null; banco: string | null; cuenta: string | null; proveedorId: number | null; origen: "solicitud" | "proveedor" }> = [];
-    for (const fila of previas) {
-      const k = clave(fila.beneficiarioNombre, fila.beneficiarioNit);
-      if (claves.has(k)) continue;
-      claves.add(k);
-      lista.push({
-        nombre: fila.beneficiarioNombre,
-        nit: fila.beneficiarioNit,
-        banco: fila.banco,
-        cuenta: fila.cuenta,
-        proveedorId: fila.proveedorId,
-        origen: "solicitud",
-      });
-    }
     const proveedores = await prisma.proveedor.findMany({
       where: texto ? { OR: [{ nombre: texto }, { nit: texto }, { razonSocial: texto }] } : {},
       orderBy: { nombre: "asc" },
-      select: { id: true, nombre: true, nit: true },
+      select: {
+        id: true,
+        nombre: true,
+        nit: true,
+        cuentas: { orderBy: { ultimoUso: "desc" }, select: { id: true, banco: true, cuenta: true } },
+      },
       take: 40,
     });
-    for (const proveedor of proveedores) {
-      const k = clave(proveedor.nombre, proveedor.nit);
-      if (claves.has(k) || claves.has(`nom:${proveedor.nombre.trim().toLowerCase()}`)) continue;
-      claves.add(k);
-      lista.push({ nombre: proveedor.nombre, nit: proveedor.nit, banco: null, cuenta: null, proveedorId: proveedor.id, origen: "proveedor" });
-    }
-    return lista.slice(0, 30);
+    return proveedores.map((p) => ({
+      nombre: p.nombre,
+      nit: p.nit,
+      banco: p.cuentas[0]?.banco ?? null,
+      cuenta: p.cuentas[0]?.cuenta ?? null,
+      cuentas: p.cuentas,
+      proveedorId: p.id,
+      origen: "proveedor" as const,
+    }));
   },
 
   async firmar(id: string, tipo: Exclude<TipoFirma, "ELABORADO">, userId: number) {
