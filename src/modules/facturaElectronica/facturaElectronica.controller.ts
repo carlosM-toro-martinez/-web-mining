@@ -2,7 +2,8 @@ import type { Response } from "express";
 import type { AuthRequest } from "../../middleware/auth.middleware.js";
 import { HttpError } from "../../errors/http.error.js";
 import { sincronizarCorreo } from "./facturaElectronica.correo.js";
-import { facturaQuerySchema } from "./facturaElectronica.schema.js";
+import { conciliacionProveedores } from "./facturaElectronica.proveedores.js";
+import { facturaQuerySchema, simularQuerySchema, vincularSchema, crearProveedorSchema } from "./facturaElectronica.schema.js";
 import { facturaElectronicaService } from "./facturaElectronica.service.js";
 
 function responder<T>(res: Response, accion: () => Promise<T>) {
@@ -33,6 +34,22 @@ export const facturaElectronicaController = {
   estado: (_req: AuthRequest, res: Response) => responder(res, () => facturaElectronicaService.estadoSync()),
 
   sincronizar: (_req: AuthRequest, res: Response) => responder(res, () => sincronizarCorreo()),
+
+  conciliacion: (_req: AuthRequest, res: Response) => responder(res, () => conciliacionProveedores.obtener()),
+
+  aplicarObvios: (req: AuthRequest, res: Response) =>
+    responder(res, async () => conciliacionProveedores.aplicarObvios(simularQuerySchema.parse(req.query).simular)),
+
+  vincular: (req: AuthRequest, res: Response) =>
+    responder(res, async () => {
+      const { nit, proveedorId, actualizarNombre } = vincularSchema.parse(req.body);
+      return conciliacionProveedores.vincular(nit, proveedorId, actualizarNombre ?? false);
+    }),
+
+  crearProveedor: (req: AuthRequest, res: Response) =>
+    responder(res, async () => conciliacionProveedores.crear(crearProveedorSchema.parse(req.body).nit)),
+
+  crearSinParecido: (_req: AuthRequest, res: Response) => responder(res, () => conciliacionProveedores.crearSinParecido()),
 
   async pdf(req: AuthRequest, res: Response) {
     try {

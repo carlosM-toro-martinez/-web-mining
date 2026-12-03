@@ -17,3 +17,15 @@ export const facturaQuerySchema = z
   .strict();
 
 export type FacturaQueryDTO = z.infer<typeof facturaQuerySchema>;
+
+const nitDigitos = z.string().trim().regex(/^\d{5,15}$/, "NIT inválido");
+
+export const simularQuerySchema = z.object({
+  simular: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
+});
+
+export const vincularSchema = z
+  .object({ nit: nitDigitos, proveedorId: z.coerce.number().int().positive(), actualizarNombre: z.boolean().optional() })
+  .strict();
+
+export const crearProveedorSchema = z.object({ nit: nitDigitos }).strict();

@@ -252,7 +252,11 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
         nombre: "Facturas electrónicas (SIAT)",
         descripcion:
           "Facturas y anulaciones que llegan por correo desde el SIAT. Ver = consultarlas por proveedor; Sincronizar = leer el correo en ese momento.",
-        acciones: [VER, { clave: "sincronizar", nombre: "Leer el correo ahora" }],
+        acciones: [
+          VER,
+          { clave: "sincronizar", nombre: "Leer el correo ahora" },
+          { clave: "proveedores", nombre: "Ligar y crear proveedores desde las facturas" },
+        ],
       },
     ],
   },
