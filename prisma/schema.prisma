@@ -28,6 +28,19 @@ model User {
   refreshToken               String?
   refreshTokenExpiry         DateTime?
   activo                     Boolean                  @default(true)
+  // Parte diario: área a la que pertenece el trabajador (nullable)
+  areaTrabajoId              Int?
+  areaTrabajo                AreaTrabajo?             @relation("AreaMiembros", fields: [areaTrabajoId], references: [id], onDelete: SetNull)
+  // Organigrama: una persona puede tener varios jefes (si no tiene ninguno elegido, reporta al jefe de su área)
+  superiores                 UsuarioSuperior[]        @relation("SuperioresDe")
+  aCargo                     UsuarioSuperior[]        @relation("ACargoDe")
+  areasQueJefatura           AreaTrabajo[]            @relation("AreaJefe")
+  tareasAsignadas            Tarea[]                  @relation("TareaAsignado")
+  tareasCreadas              Tarea[]                  @relation("TareaCreador")
+  partesDiarios              ParteDiario[]            @relation("ParteDiarioAutor")
+  partesRevisados            ParteDiario[]            @relation("ParteDiarioRevisor")
+  partesComentarios          ParteComentario[]        @relation("ParteComentarioAutor")
+  notificaciones             Notificacion[]           @relation("NotificacionDestino")
   anulacionesCompra          AnulacionCompra[]
   anulacionesFormulario101   AnulacionFormulario101[]
   anulacionesGastoCaja       AnulacionGastoCaja[]
@@ -1747,4 +1760,152 @@ model FacturaCorreoSync {
   ultimaSyncAt DateTime?
   ultimoError  String?
   updatedAt    DateTime  @updatedAt
+}
+
+// ── Parte diario de actividades / tareas ─────────────────────────────────────
+// Áreas de trabajo (Administrativa, Minera, Geología, Almacenes...). Cada área
+// tiene un jefe que asigna tareas a los miembros de su área. ADMIN y quienes
+// tengan el permiso tareas.global ven y asignan en todas las áreas.
+model AreaTrabajo {
+  id        Int      @id @default(autoincrement())
+  nombre    String   @unique
+  jefeId    Int?
+  orden     Int      @default(0)
+  activo    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  jefe      User?    @relation("AreaJefe", fields: [jefeId], references: [id], onDelete: SetNull)
+  miembros  User[]   @relation("AreaMiembros")
+  tareas    Tarea[]
+}
+
+enum EstadoTarea {
+  PENDIENTE
+  EN_PROCESO
+  COMPLETADA
+  CANCELADA
+}
+
+enum PrioridadTarea {
+  BAJA
+  MEDIA
+  ALTA
+}
+
+enum EstadoParte {
+  BORRADOR
+  ENTREGADO
+  REVISADO
+}
+
+// Una fila del parte diario (INICIO, FINAL, TAREA, %). `fecha` es el día del
+// parte en que se trabaja la tarea; una tarea sin terminar se puede pasar a otro día.
+model Tarea {
+  id           Int            @id @default(autoincrement())
+  titulo       String
+  descripcion  String?
+  fecha        DateTime       @db.Date
+  // Fecha prevista de término (opcional): una tarea puede durar varios días
+  fechaLimite  DateTime?      @db.Date
+  avance       Int            @default(0)
+  estado       EstadoTarea    @default(PENDIENTE)
+  prioridad    PrioridadTarea @default(MEDIA)
+  asignadoAId  Int
+  creadoPorId  Int
+  areaId       Int?
+  completadaAt DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  asignadoA    User           @relation("TareaAsignado", fields: [asignadoAId], references: [id], onDelete: Cascade)
+  creadoPor    User           @relation("TareaCreador", fields: [creadoPorId], references: [id])
+  area         AreaTrabajo?   @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  reportes     TareaReporte[]
+
+  @@index([asignadoAId, fecha])
+  @@index([fecha])
+  @@index([areaId])
+}
+
+// Encabezado/pie del parte de un trabajador en un día: sugerencias,
+// observaciones, nota y el flujo Entregado → Revisado.
+model ParteDiario {
+  id            Int         @id @default(autoincrement())
+  userId        Int
+  fecha         DateTime    @db.Date
+  sugerencias   String?
+  observaciones String?
+  nota          String?
+  estado        EstadoParte @default(BORRADOR)
+  entregadoAt   DateTime?
+  revisadoAt    DateTime?
+  revisadoPorId Int?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  user          User        @relation("ParteDiarioAutor", fields: [userId], references: [id], onDelete: Cascade)
+  revisadoPor   User?       @relation("ParteDiarioRevisor", fields: [revisadoPorId], references: [id], onDelete: SetNull)
+  comentarios   ParteComentario[]
+
+  @@unique([userId, fecha])
+  @@index([fecha])
+}
+
+// Conversación de un parte: devoluciones, observaciones de revisión y respuestas.
+model ParteComentario {
+  id        Int         @id @default(autoincrement())
+  parteId   Int
+  autorId   Int
+  // COMENTARIO | DEVOLUCION | REVISION | ENTREGA
+  tipo      String      @default("COMENTARIO")
+  texto     String
+  createdAt DateTime    @default(now())
+  parte     ParteDiario @relation(fields: [parteId], references: [id], onDelete: Cascade)
+  autor     User        @relation("ParteComentarioAutor", fields: [autorId], references: [id], onDelete: Cascade)
+
+  @@index([parteId, createdAt])
+}
+
+// Avisos para la campanita del encabezado.
+model Notificacion {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  tipo      String
+  titulo    String
+  mensaje   String?
+  enlace    String?
+  leida     Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation("NotificacionDestino", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, leida, createdAt])
+}
+
+// Organigrama: vínculo "userId reporta a superiorId". Una persona puede tener varios.
+model UsuarioSuperior {
+  id         Int      @id @default(autoincrement())
+  userId     Int
+  superiorId Int
+  createdAt  DateTime @default(now())
+  user       User     @relation("SuperioresDe", fields: [userId], references: [id], onDelete: Cascade)
+  superior   User     @relation("ACargoDe", fields: [superiorId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, superiorId])
+  @@index([superiorId])
+}
+
+// Reporte de un día sobre una tarea: de qué hora a qué hora se trabajó, cuánto
+// llevaba de avance (acumulado) al terminar ese día y una nota.
+model TareaReporte {
+  id         Int      @id @default(autoincrement())
+  tareaId    Int
+  fecha      DateTime @db.Date
+  horaInicio String?
+  horaFin    String?
+  avance     Int      @default(0)
+  nota       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  tarea      Tarea    @relation(fields: [tareaId], references: [id], onDelete: Cascade)
+
+  @@unique([tareaId, fecha])
+  @@index([fecha])
 }

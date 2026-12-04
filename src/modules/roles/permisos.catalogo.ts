@@ -321,6 +321,33 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
     ],
   },
   {
+    clave: "tareas",
+    nombre: "Parte diario y tareas",
+    // Todos los usuarios ven y llenan su propio parte sin necesitar permisos. Los
+    // jefes de área ven y asignan tareas a su área por ser jefes (se define en
+    // Tareas → Áreas, no por rol). Estos permisos son solo para la cabeza.
+    recursos: [
+      {
+        clave: "tareas.global",
+        nombre: "Todas las áreas",
+        descripcion: "Ver los partes y tareas de todas las áreas. Asignar = crear y editar tareas a cualquier trabajador.",
+        acciones: [VER, { clave: "asignar", nombre: "Asignar tareas" }],
+      },
+      {
+        clave: "tareas.organigrama",
+        nombre: "Organigrama",
+        descripcion: "Ver el organigrama completo (quién está a cargo de quién). Modificarlo requiere además gestionar áreas.",
+        acciones: [VER],
+      },
+      {
+        clave: "tareas.areas",
+        nombre: "Áreas de trabajo",
+        descripcion: "Crear áreas, elegir su jefe y mover trabajadores entre áreas.",
+        acciones: [{ clave: "gestionar", nombre: "Gestionar" }],
+      },
+    ],
+  },
+  {
     clave: "sistema",
     nombre: "Sistema",
     recursos: [

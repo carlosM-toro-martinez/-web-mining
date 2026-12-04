@@ -20,6 +20,8 @@ import rolesRoutes from "../modules/roles/roles.routes.js";
 import eppRoutes from "../modules/epp/epp.routes.js";
 import ambientalRoutes from "../modules/ambiental/ambiental.routes.js";
 import backfillRoutes from "../modules/backfill/backfill.routes.js";
+import tareasRoutes from "../modules/tareas/tareas.routes.js";
+import notificacionesRoutes from "../modules/notificaciones/notificaciones.routes.js";
 // Logística, Acopio y Liquidación Minera — Fase 1: catálogos parametrizables
 import municipioOrigenRoutes from "../modules/municipioOrigen/municipioOrigen.routes.js";
 import tipoMineralRoutes from "../modules/tipoMineral/tipoMineral.routes.js";
@@ -91,6 +93,8 @@ router.use("/roles", rolesRoutes);
 router.use("/epp", eppRoutes);
 router.use("/ambiental", ambientalRoutes);
 router.use("/backfill", backfillRoutes);
+router.use("/tareas", tareasRoutes);
+router.use("/notificaciones", notificacionesRoutes);
 
 // Logística, Acopio y Liquidación Minera — Fase 1
 router.use("/municipios-origen", municipioOrigenRoutes);
