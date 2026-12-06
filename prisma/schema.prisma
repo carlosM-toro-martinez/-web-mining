@@ -491,6 +491,7 @@ model Employee {
   contratacion TipoContratacion   @default(PLANTA)
   logs         AsistenciaLog[]
   ausencias    AusenciaEmpleado[]
+  sobretiempos Sobretiempo[]
   horarios     EmpleadoHorario[]
 }
 
@@ -543,6 +544,25 @@ model AusenciaEmpleado {
 
   @@index([employeeId])
   @@index([desde, hasta])
+}
+
+// Horas extra de un trabajador en un día. Una fila por trabajador + fecha + tipo:
+// volver a registrar lo mismo reemplaza las horas (no las duplica). Alimenta las
+// columnas Sobr. (NORMAL) y Noct. (NOCTURNO) del Rayador de mitas.
+model Sobretiempo {
+  id         Int             @id @default(autoincrement())
+  employeeId Int
+  fecha      DateTime
+  tipo       TipoSobretiempo @default(NORMAL)
+  horas      Decimal         @db.Decimal(5, 2)
+  motivo     String?
+  creadoPor  String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  employee   Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, fecha, tipo])
+  @@index([fecha])
 }
 
 model SyncQueue {
@@ -1388,6 +1408,11 @@ enum SyncAction {
   CREATE
   UPDATE
   DELETE
+}
+
+enum TipoSobretiempo {
+  NORMAL
+  NOCTURNO
 }
 
 enum AusenciaTipo {

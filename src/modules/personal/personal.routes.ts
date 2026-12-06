@@ -50,6 +50,18 @@ router.put("/ausencias/:id", requirePermiso("personal.ausencias", "editar"), per
 // DELETE /api/personal/ausencias/:id
 router.delete("/ausencias/:id", requirePermiso("personal.ausencias", "eliminar"), personalController.eliminarAusencia);
 
+// ── Sobretiempos (horas extra por trabajador y día) ─────────────────────────────
+// GET    /api/personal/sobretiempos?desde=&hasta=&empleadoId=&tipo=&page=&limit=
+router.get("/sobretiempos", requirePermiso("personal.sobretiempos", "ver"), personalController.listarSobretiempos);
+// POST   /api/personal/sobretiempos  { fecha, tipo, motivo?, registros: [{ employeeId, horas }] }  (uno o varios)
+router.post("/sobretiempos", requirePermiso("personal.sobretiempos", "crear"), personalController.registrarSobretiempos);
+// POST   /api/personal/sobretiempos/bulk-delete  { ids: [] }
+router.post("/sobretiempos/bulk-delete", requirePermiso("personal.sobretiempos", "eliminar"), personalController.eliminarSobretiempos);
+// PUT    /api/personal/sobretiempos/:id  { horas?, motivo? }
+router.put("/sobretiempos/:id", requirePermiso("personal.sobretiempos", "editar"), personalController.actualizarSobretiempo);
+// DELETE /api/personal/sobretiempos/:id
+router.delete("/sobretiempos/:id", requirePermiso("personal.sobretiempos", "eliminar"), personalController.eliminarSobretiempo);
+
 // ── Reporte de asistencia con horarios ───────────────────────────────────────
 // GET    /api/personal/reporte?desde=&hasta=&empleadoId=
 router.get("/reporte", requirePermiso("personal.asistencia", "ver"), personalController.reporte);

@@ -1,6 +1,6 @@
 import { prisma } from "../../config/prisma.js";
 import { HttpError } from "../../errors/http.error.js";
-import { Prisma, type AusenciaTipo } from "@prisma/client";
+import { Prisma, type AusenciaTipo, type TipoSobretiempo } from "@prisma/client";
 
 // ─── Tipos internos ───────────────────────────────────────────────────────────
 
@@ -584,6 +584,24 @@ export async function generarReporte(desde: Date, hasta: Date, employeeId?: numb
     byDate.get(key)!.push(log.fecha);
   }
 
+  // Sobretiempos del período, por empleado y día (horas normales y nocturnas)
+  const sobretiempos = await prisma.sobretiempo.findMany({
+    where: {
+      fecha: { gte: desdeInicio, lte: hastaFin },
+      ...(employeeId ? { employeeId } : {}),
+    },
+    select: { employeeId: true, fecha: true, tipo: true, horas: true },
+  });
+  const sobreByEmp = new Map<number, Map<string, { normal: number; nocturno: number }>>();
+  for (const s of sobretiempos) {
+    if (!sobreByEmp.has(s.employeeId)) sobreByEmp.set(s.employeeId, new Map());
+    const porDia = sobreByEmp.get(s.employeeId)!;
+    const key = s.fecha.toISOString().slice(0, 10);
+    const acc = porDia.get(key) ?? { normal: 0, nocturno: 0 };
+    acc[s.tipo === "NOCTURNO" ? "nocturno" : "normal"] += Number(s.horas);
+    porDia.set(key, acc);
+  }
+
   // Agrupar ausencias por employeeId
   const ausenciasByEmp = new Map<number, typeof ausencias>();
   for (const a of ausencias) {
@@ -604,6 +622,7 @@ export async function generarReporte(desde: Date, hasta: Date, employeeId?: numb
 
     const empLogs    = logsByEmp.get(emp.id)    ?? new Map();
     const empAusencias = ausenciasByEmp.get(emp.id) ?? [];
+    const empSobre = sobreByEmp.get(emp.id) ?? new Map<string, { normal: number; nocturno: number }>();
 
     // Horario vigente para cada día (último asignado antes de ese día)
     function horarioParaDia(dia: Date) {
@@ -702,6 +721,8 @@ export async function generarReporte(desde: Date, hasta: Date, employeeId?: numb
         minutosRetraso,
         ausencia,
         salidaEstimada,
+        // Horas extra de ese día (cualquier día, también no laborable); null si no hay
+        sobretiempo: empSobre.get(diaStr) ?? null,
       });
 
       cursor.setUTCDate(cursor.getUTCDate() + 1);
@@ -851,4 +872,111 @@ export async function eliminarAsignacionesMasivo(employeeIds: number[], incluirH
     trabajadoresAfectados: afectados.length,
     trabajadoresSinAsignacion: ids.length - afectados.length,
   };
+}
+
+// ─── SOBRETIEMPOS ─────────────────────────────────────────────────────────────
+
+const empleadoSobreSelect = { select: { id: true, nombre: true, cargo: true, tipoPersonal: true, contratacion: true } } as const;
+
+// Registra horas extra de un día para uno o varios trabajadores (cada uno con sus
+// horas). Es "todo o nada" y no duplica: si el trabajador ya tenía sobretiempo de
+// ese tipo ese día, se reemplazan las horas.
+export async function registrarSobretiempos(data: {
+  fecha: Date;
+  tipo: TipoSobretiempo;
+  motivo?: string | undefined;
+  creadoPorUserId?: number | undefined;
+  registros: Array<{ employeeId: number; horas: number }>;
+}) {
+  const fecha = inicioDelDia(data.fecha);
+
+  // Si un trabajador viene repetido, vale el último
+  const horasPorEmpleado = new Map<number, number>();
+  for (const r of data.registros) horasPorEmpleado.set(r.employeeId, r.horas);
+  const ids = [...horasPorEmpleado.keys()];
+
+  const activos = await prisma.employee.findMany({ where: { id: { in: ids }, activo: true }, select: { id: true } });
+  const validos = activos.map((e) => e.id);
+  const omitidos = ids.filter((id) => !validos.includes(id)).map((employeeId) => ({ employeeId, motivo: "No existe o está inactivo" }));
+  if (validos.length === 0) throw new HttpError("Ninguno de los trabajadores existe o está activo", 404, { omitidos });
+
+  const creadoPor = data.creadoPorUserId
+    ? (await prisma.user.findUnique({ where: { id: data.creadoPorUserId }, select: { nombre: true } }))?.nombre ?? null
+    : null;
+  const motivo = data.motivo?.trim() || null;
+
+  const existentes = await prisma.sobretiempo.findMany({
+    where: { fecha, tipo: data.tipo, employeeId: { in: validos } },
+    select: { employeeId: true },
+  });
+
+  await prisma.$transaction(
+    validos.map((employeeId) =>
+      prisma.sobretiempo.upsert({
+        where: { employeeId_fecha_tipo: { employeeId, fecha, tipo: data.tipo } },
+        create: { employeeId, fecha, tipo: data.tipo, horas: horasPorEmpleado.get(employeeId)!, motivo, creadoPor },
+        update: { horas: horasPorEmpleado.get(employeeId)!, motivo, creadoPor },
+      }),
+    ),
+  );
+
+  return { creados: validos.length - existentes.length, actualizados: existentes.length, omitidos };
+}
+
+export async function listarSobretiempos(filtros: {
+  employeeId?: number | undefined;
+  tipo?: TipoSobretiempo | undefined;
+  desde?: Date | undefined;
+  hasta?: Date | undefined;
+  page: number;
+  limit: number;
+}) {
+  const where: Prisma.SobretiempoWhereInput = {
+    ...(filtros.employeeId !== undefined ? { employeeId: filtros.employeeId } : {}),
+    ...(filtros.tipo ? { tipo: filtros.tipo } : {}),
+    ...(filtros.desde || filtros.hasta
+      ? { fecha: { ...(filtros.desde ? { gte: inicioDelDia(filtros.desde) } : {}), ...(filtros.hasta ? { lte: inicioDelDia(filtros.hasta) } : {}) } }
+      : {}),
+  };
+
+  const [filas, total, sumas] = await Promise.all([
+    prisma.sobretiempo.findMany({
+      where,
+      skip: (filtros.page - 1) * filtros.limit,
+      take: filtros.limit,
+      orderBy: [{ fecha: "desc" }, { employee: { nombre: "asc" } }],
+      include: { employee: empleadoSobreSelect },
+    }),
+    prisma.sobretiempo.count({ where }),
+    prisma.sobretiempo.groupBy({ by: ["tipo"], where, _sum: { horas: true } }),
+  ]);
+
+  const suma = (tipo: TipoSobretiempo) => Number(sumas.find((s) => s.tipo === tipo)?._sum.horas ?? 0);
+
+  return {
+    data: filas.map((f) => ({ ...f, horas: Number(f.horas) })),
+    meta: { total, page: filtros.page, limit: filtros.limit, totalPages: Math.ceil(total / filtros.limit) },
+    // Totales de TODO el filtro (no solo de la página)
+    totales: { normal: suma("NORMAL"), nocturno: suma("NOCTURNO") },
+  };
+}
+
+export async function actualizarSobretiempo(id: number, data: { horas?: number | undefined; motivo?: string | null | undefined }) {
+  const existe = await prisma.sobretiempo.findUnique({ where: { id }, select: { id: true } });
+  if (!existe) throw new HttpError("Sobretiempo no encontrado", 404);
+  const actualizado = await prisma.sobretiempo.update({
+    where: { id },
+    data: {
+      ...(data.horas !== undefined && { horas: data.horas }),
+      ...(data.motivo !== undefined && { motivo: data.motivo?.trim() || null }),
+    },
+    include: { employee: empleadoSobreSelect },
+  });
+  return { ...actualizado, horas: Number(actualizado.horas) };
+}
+
+export async function eliminarSobretiempos(ids: number[]) {
+  const unicos = [...new Set(ids)];
+  const { count } = await prisma.sobretiempo.deleteMany({ where: { id: { in: unicos } } });
+  return { eliminados: count, noEncontrados: unicos.length - count };
 }

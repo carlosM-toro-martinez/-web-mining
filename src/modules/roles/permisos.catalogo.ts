@@ -56,6 +56,12 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
         acciones: [VER, CREAR, EDITAR, ELIMINAR],
       },
       {
+        clave: "personal.sobretiempos",
+        nombre: "Sobretiempos",
+        descripcion: "Horas extra por trabajador y día; se ven en el Rayador de mitas. Para elegir trabajadores hace falta también «Empleados: Ver».",
+        acciones: [VER, CREAR, EDITAR, ELIMINAR],
+      },
+      {
         clave: "personal.asistencia",
         nombre: "Marcaciones y reportes de asistencia",
         acciones: [VER],
