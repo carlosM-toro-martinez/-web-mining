@@ -53,6 +53,8 @@ function menos13(total: number): number {
 // IVA = total × 0.70 × 0.13  →  sin IVA = total − IVA = total × (1 − 0.091)
 const CODIGO_GASOLINA = "01-01-0002";
 const CODIGO_DIESEL   = "01-01-0001";
+// Período (aaaamm) desde el que inventario-almacen toma los montos por grupo de balance-mensual.
+const INVENTARIO_IGUAL_A_BALANCE_DESDE = 202609;
 // Versión sin redondear: para acumular ingresos con precisión completa antes del redondeo de grupo.
 // tieneIva=false → factor 1 (sin descuento); gasolina especial Nov-Dic 2025 → IVA solo sobre 70%.
 function sinIvaIngresoRaw(total: number, esGasEspecial: boolean, tieneIva = true): number {
@@ -1056,6 +1058,49 @@ export const reportesService = {
 
           return { ...g, totalBs: grupoTotalBs, subGrupos: subGruposClone };
         });
+
+        // Desde sept-2026 el Inventario General muestra, grupo por grupo, lo mismo que el Balance Mensual.
+        // Los meses anteriores ya fueron entregados y se dejan como estaban.
+        if (anio * 100 + mes >= INVENTARIO_IGUAL_A_BALANCE_DESDE) {
+          const balance = (await reportesService.getBalanceMensual({ anioInicio: anio, mesInicio: mes, anioFin: anio, mesFin: mes })).meses[0]!;
+          const porGrupo = new Map(balance.grupos.map((g: any) => [g.grupoCodigo, g]));
+
+          // Mes cerrado: cada producto muestra el valor guardado al cierre (inicial del mes siguiente).
+          const guardado = new Map<string, number>();
+          if (esCerrado) {
+            const siguientes = await prisma.saldoMensual.findMany({
+              where: mes === 12 ? { anio: anio + 1, mes: 1 } : { anio, mes: mes + 1 },
+              select: { totalBsInicial: true, producto: { select: { codigo: true } } },
+            });
+            for (const s of siguientes) {
+              if (s.totalBsInicial !== null) guardado.set(s.producto.codigo, Number(s.totalBsInicial));
+            }
+          }
+
+          const igualados = gruposFinales.map((g) => {
+            const ref: any = porGrupo.get(g.codigo);
+            if (!ref) return g;
+            const subGrupos = g.subGrupos.map((sg) => ({
+              ...sg,
+              productos: sg.productos.map((p) => ({ ...p, totalBs: guardado.get(p.codigo) ?? p.totalBs })),
+            }));
+            // Centavos restantes (mes abierto): los absorbe el producto de mayor valor del grupo.
+            const productos = subGrupos.flatMap((sg) => sg.productos);
+            const mayor = productos.reduce((a, p) => (Math.abs(p.totalBs) > Math.abs(a.totalBs) ? p : a), productos[0]!);
+            const suma = productos.reduce((a, p) => a + p.totalBs, 0);
+            mayor.totalBs = Math.round((mayor.totalBs + ref.saldoFinal - suma) * 100) / 100;
+            return {
+              ...g,
+              saldoInicial: ref.saldoInicial,
+              ingresoMateriales: ref.ingresoMateriales,
+              salidaMateriales: ref.salidaMateriales,
+              totalBs: ref.saldoFinal,
+              subGrupos,
+            };
+          });
+
+          return { anio, mes, esCerrado, grupos: igualados, totalGeneral: balance.totales.saldoFinal };
+        }
 
         return { anio, mes, esCerrado, grupos: gruposFinales, totalGeneral };
       }),
