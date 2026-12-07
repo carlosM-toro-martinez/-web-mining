@@ -303,7 +303,7 @@ export const comprasService = {
         // Solicitudes de pago que se hicieron por este pedido (módulo Solicitudes de pago)
         solicitudesPago: {
           where: { estado: { not: "ANULADA" } },
-          select: { id: true, numero: true, anio: true, mes: true, estado: true, total: true },
+          select: { id: true, empresa: true, numero: true, anio: true, mes: true, estado: true, total: true },
           orderBy: { createdAt: "asc" },
         },
         items: {

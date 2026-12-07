@@ -38,7 +38,7 @@ async function recordarCuenta(proveedorId?: number | null, banco?: string | null
 }
 
 // Firmantes por defecto: lo que se marcó como predeterminado (si falla, no frena la solicitud)
-async function guardarFirmantes(data: { solicitadoPor: string; firmas?: Partial<Record<TipoFirma, { nombre: string; cargo?: string | null | undefined } | undefined>> | undefined; guardarFirmantes?: boolean | undefined }) {
+async function guardarFirmantes(empresa: string, data: { solicitadoPor: string; firmas?: Partial<Record<TipoFirma, { nombre: string; cargo?: string | null | undefined } | undefined>> | undefined; guardarFirmantes?: boolean | undefined }) {
   if (!data.guardarFirmantes) return;
   try {
     const firmas: Record<string, { nombre: string; cargo: string | null }> = {};
@@ -47,9 +47,9 @@ async function guardarFirmantes(data: { solicitadoPor: string; firmas?: Partial<
       if (f) firmas[tipo] = { nombre: f.nombre, cargo: f.cargo ?? null };
     }
     await prisma.solicitudPagoConfig.upsert({
-      where: { empresa: EMPRESA_SOLICITUDES },
+      where: { empresa },
       update: { solicitadoPor: data.solicitadoPor, firmas },
-      create: { empresa: EMPRESA_SOLICITUDES, solicitadoPor: data.solicitadoPor, firmas },
+      create: { empresa, solicitadoPor: data.solicitadoPor, firmas },
     });
   } catch (error) {
     logger.warn({ error }, "No se pudieron guardar los firmantes por defecto");
@@ -144,15 +144,15 @@ function todasFirmadas(firmas: Array<{ tipo: string; firmadoAt: Date | null }>) 
 
 export const solicitudPagoService = {
   // Datos que se repiten de una solicitud a la siguiente: quién solicita y los nombres de las firmas
-  async getDefaults(anio: number, mes: number) {
+  async getDefaults(anio: number, mes: number, empresa: string = EMPRESA_SOLICITUDES) {
     const max = await prisma.solicitudPago.aggregate({
-      where: { empresa: EMPRESA_SOLICITUDES, anio, mes },
+      where: { empresa, anio, mes },
       _max: { numero: true },
     });
     // Primero lo que se dejó como predeterminado; si no hay, lo de la última solicitud
-    const config = await prisma.solicitudPagoConfig.findUnique({ where: { empresa: EMPRESA_SOLICITUDES } });
+    const config = await prisma.solicitudPagoConfig.findUnique({ where: { empresa } });
     const ultima = await prisma.solicitudPago.findFirst({
-      where: { empresa: EMPRESA_SOLICITUDES },
+      where: { empresa },
       orderBy: { createdAt: "desc" },
       select: { solicitadoPor: true, firmas: { select: { tipo: true, nombre: true, cargo: true } } },
     });
@@ -173,16 +173,18 @@ export const solicitudPagoService = {
     const items = prepararItems(data.items);
     const total = sumar(items);
     const { anio, mes } = anioMes(data.fecha);
+    const empresa = data.empresa ?? EMPRESA_SOLICITUDES;
 
     const usuario = await prisma.user.findUnique({ where: { id: userId }, select: { nombre: true } });
-    const defaults = await this.getDefaults(anio, mes);
+    const defaults = await this.getDefaults(anio, mes, empresa);
     const ahora = new Date();
     const firmas = TIPOS_FIRMA.map((tipo) => {
       const propia = data.firmas?.[tipo];
       const previa = defaults.firmas[tipo];
       return {
         tipo,
-        nombre: propia?.nombre || previa?.nombre || (tipo === "ELABORADO" ? (usuario?.nombre ?? "") : ""),
+        // (el formulario de EMUSA no lleva firmas impresas: ahí no se rellena solo)
+        nombre: propia?.nombre || previa?.nombre || (tipo === "ELABORADO" && empresa === EMPRESA_SOLICITUDES ? (usuario?.nombre ?? "") : ""),
         cargo: propia?.cargo ?? previa?.cargo ?? null,
         // Quien arma la solicitud queda registrado como "Elaboró" en el mismo acto
         ...(tipo === "ELABORADO" ? { usuarioId: userId, usuarioNombre: usuario?.nombre ?? null, firmadoAt: ahora } : {}),
@@ -196,14 +198,14 @@ export const solicitudPagoService = {
           let numero = data.numero;
           if (!numero) {
             const max = await tx.solicitudPago.aggregate({
-              where: { empresa: EMPRESA_SOLICITUDES, anio, mes },
+              where: { empresa, anio, mes },
               _max: { numero: true },
             });
             numero = (max._max.numero ?? 0) + 1;
           }
           return tx.solicitudPago.create({
             data: {
-              empresa: EMPRESA_SOLICITUDES,
+              empresa,
               anio,
               mes,
               numero,
@@ -231,16 +233,16 @@ export const solicitudPagoService = {
             include: incluir,
           });
         });
-        await registrar(userId, "CREATE_SOLICITUD_PAGO", { solicitudId: creada.id, numero: creada.numero, anio, mes, total: Number(total) });
+        await registrar(userId, "CREATE_SOLICITUD_PAGO", { solicitudId: creada.id, empresa, numero: creada.numero, anio, mes, total: Number(total) });
         await recordarCuenta(data.proveedorId, data.banco, data.cuenta);
-        await guardarFirmantes(data);
+        await guardarFirmantes(empresa, data);
         logger.info({ userId, solicitudId: creada.id, action: "CREATE_SOLICITUD_PAGO" }, "Solicitud de pago creada");
         return conFirmasOrdenadas(creada);
       } catch (error) {
         const repetido = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
         if (!repetido) throw error;
         if (data.numero) {
-          throw new HttpError(`Ya existe la solicitud Nº ${data.numero} de ${mes}/${anio}`, 409);
+          throw new HttpError(`Ya existe la solicitud Nº ${data.numero} de ${empresa} de ${mes}/${anio}`, 409);
         }
         if (intento === maxIntentos) throw new HttpError("No se pudo asignar el número de la solicitud, intenta de nuevo", 409);
       }
@@ -325,13 +327,13 @@ export const solicitudPagoService = {
     });
 
     await recordarCuenta(data.proveedorId, data.banco, data.cuenta);
-    await guardarFirmantes(data);
+    await guardarFirmantes(actual.empresa, data);
     await registrar(userId, "UPDATE_SOLICITUD_PAGO", { solicitudId: id, numero: actualizada.numero, total: Number(total) });
     return conFirmasOrdenadas(actualizada);
   },
 
   async getSolicitudes(query: SolicitudQueryDTO) {
-    const where: Prisma.SolicitudPagoWhereInput = { empresa: EMPRESA_SOLICITUDES };
+    const where: Prisma.SolicitudPagoWhereInput = { empresa: query.empresa ?? EMPRESA_SOLICITUDES };
     const and: Prisma.SolicitudPagoWhereInput[] = [];
     Object.assign(where, filtroPeriodo(query));
     if (query.estado) where.estado = query.estado;
@@ -380,8 +382,8 @@ export const solicitudPagoService = {
   },
 
   // Contadores del tablero del mes: cuántas hay en cada estado y cuánto dinero representan
-  async getResumen(rango: { anio?: number | undefined; mes?: number | undefined; desde?: string | undefined; hasta?: string | undefined } = {}) {
-    const where: Prisma.SolicitudPagoWhereInput = { empresa: EMPRESA_SOLICITUDES, ...filtroPeriodo(rango) };
+  async getResumen(rango: { empresa?: string | undefined; anio?: number | undefined; mes?: number | undefined; desde?: string | undefined; hasta?: string | undefined } = {}) {
+    const where: Prisma.SolicitudPagoWhereInput = { empresa: rango.empresa ?? EMPRESA_SOLICITUDES, ...filtroPeriodo(rango) };
     const [porEstado, pagadasSinDocumento, entregaPendiente] = await Promise.all([
       prisma.solicitudPago.groupBy({ by: ["estado"], where, _count: { _all: true }, _sum: { total: true } }),
       prisma.solicitudPago.count({ where: { ...where, estado: "PAGADA", tipoDocumento: null } }),
@@ -557,7 +559,7 @@ export const solicitudPagoService = {
     const { numero, anio, mes } = solicitud;
     await prisma.solicitudPago.delete({ where: { id } });
     await registrar(userId, "ELIMINAR_SOLICITUD_PAGO", {
-      solicitudId: id, numero, anio, mes,
+      solicitudId: id, empresa: solicitud.empresa, numero, anio, mes,
       beneficiario: solicitud.beneficiarioNombre,
       total: Number(solicitud.total),
       estaba: solicitud.estado,

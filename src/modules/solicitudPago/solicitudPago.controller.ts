@@ -49,7 +49,7 @@ export const solicitudPagoController = {
     return responder(
       res,
       async () => {
-        const rango = solicitudQuerySchema.pick({ anio: true, mes: true, desde: true, hasta: true }).parse(req.query);
+        const rango = solicitudQuerySchema.pick({ empresa: true, anio: true, mes: true, desde: true, hasta: true }).parse(req.query);
         return solicitudPagoService.getResumen(rango);
       },
       { lectura: true },
@@ -60,8 +60,8 @@ export const solicitudPagoController = {
     responder(
       res,
       async () => {
-        const { anio, mes } = defaultsQuerySchema.parse(req.query);
-        return solicitudPagoService.getDefaults(anio, mes);
+        const { anio, mes, empresa } = defaultsQuerySchema.parse(req.query);
+        return solicitudPagoService.getDefaults(anio, mes, empresa);
       },
       { lectura: true },
     ),

@@ -1,6 +1,9 @@
 import { z } from "zod";
 
+// Cada empresa lleva su propia numeración, sus firmantes y su formulario
+export const EMPRESAS_SOLICITUDES = ["MARTE", "EMUSA"] as const;
 export const EMPRESA_SOLICITUDES = "MARTE";
+const empresaSchema = z.enum(EMPRESAS_SOLICITUDES).optional();
 
 export const TIPOS_FIRMA = ["ELABORADO", "REVISADO", "VISTO_BUENO", "ADMINISTRADOR"] as const;
 export const TIPOS_DOCUMENTO = ["FACTURA", "RECIBO", "SIN_DOCUMENTO"] as const;
@@ -55,6 +58,8 @@ const baseSolicitud = {
 export const createSolicitudSchema = z
   .object({
     ...baseSolicitud,
+    // Si no llega, la solicitud es de MARTE. No se cambia al editar.
+    empresa: empresaSchema,
     // Solo para cargar solicitudes antiguas con su número original; normalmente se asigna solo
     numero: z.number().int().positive().optional(),
   })
@@ -104,6 +109,7 @@ const fechaRango = z
 
 export const solicitudQuerySchema = z
   .object({
+    empresa: empresaSchema,
     anio: z.coerce.number().int().min(2000).max(2100).optional(),
     mes: z.coerce.number().int().min(1).max(12).optional(),
     // Rango de fechas (AAAA-MM-DD), ambos extremos incluidos
@@ -124,6 +130,7 @@ export const beneficiarioQuerySchema = z.object({ search: z.string().trim().opti
 
 export const defaultsQuerySchema = z
   .object({
+    empresa: empresaSchema,
     anio: z.coerce.number().int().min(2000).max(2100),
     mes: z.coerce.number().int().min(1).max(12),
   })
