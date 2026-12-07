@@ -163,6 +163,7 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
         acciones: [
           VER,
           { clave: "recibir", nombre: "Recibir" },
+          { clave: "recibir_solicitudes", nombre: "Ingresar a stock lo de solicitudes de pago (Marte)" },
           { clave: "anular", nombre: "Anular compra ya recibida (revierte el stock)" },
           { clave: "ver_anulaciones", nombre: "Ver historial de compras recibidas anuladas" },
         ],

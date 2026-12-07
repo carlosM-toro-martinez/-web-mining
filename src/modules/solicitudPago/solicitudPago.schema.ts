@@ -46,6 +46,8 @@ const baseSolicitud = {
   banco: z.string().trim().max(120).optional().nullable(),
   cuenta: z.string().trim().max(80).optional().nullable(),
   items: z.array(itemSolicitudSchema).min(1, "Agrega al menos un ítem"),
+  // true = lo comprado lo debe recepcionar almacén
+  paraAlmacen: z.boolean().optional(),
   firmas: firmasTextoSchema.optional(),
   // true = estos nombres de "Solicitado por" y firmas pasan a ser los de las próximas solicitudes
   guardarFirmantes: z.boolean().optional(),

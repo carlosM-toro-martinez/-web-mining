@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma.js";
 import { logger } from "../../config/logger.js";
 import { HttpError } from "../../errors/http.error.js";
+import { tieneRecepciones } from "../almacenSolicitud/almacenSolicitud.service.js";
 import { EMPRESA_SOLICITUDES, TIPOS_FIRMA } from "./solicitudPago.schema.js";
 import type {
   AnularSolicitudDTO,
@@ -128,6 +129,13 @@ async function validarVinculos(proveedorId?: number | null, compraId?: string | 
   }
 }
 
+// Con mercadería ya recibida, cambiar o quitar la solicitud dejaría el almacén sin respaldo
+async function exigirSinRecepciones(id: string, accion: string) {
+  if (await tieneRecepciones(id)) {
+    throw new HttpError(`Almacén ya recibió algo de esta solicitud: no se puede ${accion}. Primero almacén debe revertir esa llegada (Recepción de compras).`, 409);
+  }
+}
+
 async function obtener(id: string) {
   const solicitud = await prisma.solicitudPago.findUnique({ where: { id }, include: incluir });
   if (!solicitud) throw new HttpError("Solicitud de pago no encontrada", 404);
@@ -227,6 +235,7 @@ export const solicitudPagoService = {
               estadoEntrega: data.estadoEntrega ?? "PENDIENTE",
               notaEntrega: data.notaEntrega || null,
               creadoPorId: userId,
+              paraAlmacen: data.paraAlmacen ?? false,
               items: { create: items },
               firmas: { create: firmas },
             },
@@ -260,6 +269,7 @@ export const solicitudPagoService = {
         409,
       );
     }
+    await exigirSinRecepciones(id, "modificar");
     await validarVinculos(data.proveedorId, data.compraId);
     const items = prepararItems(data.items);
     const total = sumar(items);
@@ -320,6 +330,7 @@ export const solicitudPagoService = {
           ...(data.estadoEntrega ? { estadoEntrega: data.estadoEntrega } : {}),
           ...(data.notaEntrega !== undefined ? { notaEntrega: data.notaEntrega || null } : {}),
           ...(volvioABorrador ? { estado: "BORRADOR" as const } : {}),
+          ...(data.paraAlmacen !== undefined ? { paraAlmacen: data.paraAlmacen } : {}),
           items: { create: items },
         },
         include: incluir,
@@ -543,6 +554,7 @@ export const solicitudPagoService = {
   async anular(id: string, data: AnularSolicitudDTO, userId: number) {
     const solicitud = await obtener(id);
     if (solicitud.estado === "ANULADA") throw new HttpError("La solicitud ya está anulada", 409);
+    await exigirSinRecepciones(id, "anular");
     await prisma.solicitudPago.update({
       where: { id },
       data: { estado: "ANULADA", motivoAnulacion: data.motivo, anuladoPorId: userId, anuladoAt: new Date() },
@@ -557,6 +569,7 @@ export const solicitudPagoService = {
   async eliminar(id: string, userId: number) {
     const solicitud = await obtener(id);
     const { numero, anio, mes } = solicitud;
+    await exigirSinRecepciones(id, "eliminar");
     await prisma.solicitudPago.delete({ where: { id } });
     await registrar(userId, "ELIMINAR_SOLICITUD_PAGO", {
       solicitudId: id, empresa: solicitud.empresa, numero, anio, mes,

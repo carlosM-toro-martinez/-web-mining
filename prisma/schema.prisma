@@ -132,22 +132,23 @@ model CategoriaInventario {
 }
 
 model Producto {
-  id              Int                 @id @default(autoincrement())
-  codigo          String              @unique
-  nombre          String
-  unidad          String
-  categoriaId     Int
-  esEpp           Boolean             @default(false)
-  cuentaId        Int?
-  compraItems     CompraItem[]
-  eppAsignaciones EppAsignacion[]
-  movimientos     Movimiento[]
-  pedidoItems     PedidoItem[]
-  categoria       CategoriaInventario @relation(fields: [categoriaId], references: [id])
-  cuenta          CuentaContable?     @relation(fields: [cuentaId], references: [id])
-  saldosMensuales SaldoMensual[]
-  stock           Stock?
-  valeItems       ValeItem[]
+  id                       Int                       @id @default(autoincrement())
+  codigo                   String                    @unique
+  nombre                   String
+  unidad                   String
+  categoriaId              Int
+  esEpp                    Boolean                   @default(false)
+  cuentaId                 Int?
+  compraItems              CompraItem[]
+  eppAsignaciones          EppAsignacion[]
+  movimientos              Movimiento[]
+  pedidoItems              PedidoItem[]
+  recepcionSolicitudLineas RecepcionSolicitudLinea[]
+  categoria                CategoriaInventario       @relation(fields: [categoriaId], references: [id])
+  cuenta                   CuentaContable?           @relation(fields: [cuentaId], references: [id])
+  saldosMensuales          SaldoMensual[]
+  stock                    Stock?
+  valeItems                ValeItem[]
 }
 
 model SaldoMensual {
@@ -268,6 +269,7 @@ model Compra {
   esGasEspecial         Boolean?
   anulacion             AnulacionCompra?
   solicitudesPago       SolicitudPago[]
+  recepcionSolicitud    RecepcionSolicitud?
   proveedor             Proveedor            @relation(fields: [proveedorId], references: [id])
   usuarioRecibe         User?                @relation("UsuarioRecibe", fields: [usuarioRecibidoId], references: [id])
   usuarioRegistro       User                 @relation("UsuarioRegistro", fields: [usuarioRegistroId], references: [id])
@@ -1676,6 +1678,9 @@ model SolicitudPago {
   compra                Compra?                @relation(fields: [compraId], references: [id])
   items                 SolicitudPagoItem[]
   firmas                SolicitudPagoFirma[]
+  // true = lo comprado debe recepcionarlo almacén (que recién ahí identifica el producto)
+  paraAlmacen           Boolean                @default(false)
+  recepciones           RecepcionSolicitud[]
 
   @@unique([empresa, anio, mes, numero])
   @@index([empresa, anio, mes])
@@ -1685,16 +1690,17 @@ model SolicitudPago {
 }
 
 model SolicitudPagoItem {
-  id          String        @id @default(uuid())
+  id          String                    @id @default(uuid())
   solicitudId String
   orden       Int
   referencia  String?
   descripcion String
-  cantidad    Decimal       @default(1) @db.Decimal(12, 2)
-  precioUnit  Decimal       @db.Decimal(14, 2)
-  descuento   Decimal       @default(0) @db.Decimal(14, 2)
-  total       Decimal       @db.Decimal(14, 2)
-  solicitud   SolicitudPago @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+  cantidad    Decimal                   @default(1) @db.Decimal(12, 2)
+  precioUnit  Decimal                   @db.Decimal(14, 2)
+  descuento   Decimal                   @default(0) @db.Decimal(14, 2)
+  total       Decimal                   @db.Decimal(14, 2)
+  solicitud   SolicitudPago             @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+  recepciones RecepcionSolicitudLinea[]
 
   @@index([solicitudId])
 }
@@ -1854,20 +1860,20 @@ model Tarea {
 // Encabezado/pie del parte de un trabajador en un día: sugerencias,
 // observaciones, nota y el flujo Entregado → Revisado.
 model ParteDiario {
-  id            Int         @id @default(autoincrement())
+  id            Int               @id @default(autoincrement())
   userId        Int
-  fecha         DateTime    @db.Date
+  fecha         DateTime          @db.Date
   sugerencias   String?
   observaciones String?
   nota          String?
-  estado        EstadoParte @default(BORRADOR)
+  estado        EstadoParte       @default(BORRADOR)
   entregadoAt   DateTime?
   revisadoAt    DateTime?
   revisadoPorId Int?
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
-  user          User        @relation("ParteDiarioAutor", fields: [userId], references: [id], onDelete: Cascade)
-  revisadoPor   User?       @relation("ParteDiarioRevisor", fields: [revisadoPorId], references: [id], onDelete: SetNull)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  user          User              @relation("ParteDiarioAutor", fields: [userId], references: [id], onDelete: Cascade)
+  revisadoPor   User?             @relation("ParteDiarioRevisor", fields: [revisadoPorId], references: [id], onDelete: SetNull)
   comentarios   ParteComentario[]
 
   @@unique([userId, fecha])
@@ -1933,4 +1939,46 @@ model TareaReporte {
 
   @@unique([tareaId, fecha])
   @@index([fecha])
+}
+
+// Una llegada a almacén de lo pedido en una solicitud de pago. Para Marte genera
+// su compra (y entra a stock); para EMUSA solo queda registrada, sin tocar stock.
+model RecepcionSolicitud {
+  id          String                    @id @default(uuid())
+  // Identificador que manda la pantalla: un reintento no registra dos veces
+  clienteId   String                    @unique
+  solicitudId String
+  compraId    String?                   @unique
+  fechaLlegada DateTime                 @default(now()) @db.Date
+  // true = ya se había cargado en almacén por otra vía: cierra la solicitud sin sumar stock
+  yaCargado   Boolean                   @default(false)
+  usuarioId   Int
+  nota        String?
+  createdAt   DateTime                  @default(now())
+  solicitud   SolicitudPago             @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+  compra      Compra?                   @relation(fields: [compraId], references: [id])
+  lineas      RecepcionSolicitudLinea[]
+
+  @@index([solicitudId])
+}
+
+model RecepcionSolicitudLinea {
+  id              String             @id @default(uuid())
+  recepcionId     String
+  solicitudItemId String
+  productoId      Int?
+  descripcion     String
+  unidad          String?
+  cantidad        Decimal            @default(0) @db.Decimal(12, 2)
+  montoBs         Decimal            @default(0) @db.Decimal(14, 2)
+  // true = con esto llegó todo lo de esa línea de la solicitud
+  completa        Boolean            @default(false)
+  // true = la línea no ingresa a almacén (flete, mano de obra…)
+  noIngresa       Boolean            @default(false)
+  recepcion       RecepcionSolicitud @relation(fields: [recepcionId], references: [id], onDelete: Cascade)
+  solicitudItem   SolicitudPagoItem  @relation(fields: [solicitudItemId], references: [id], onDelete: Cascade)
+  producto        Producto?          @relation(fields: [productoId], references: [id])
+
+  @@index([recepcionId])
+  @@index([solicitudItemId])
 }
