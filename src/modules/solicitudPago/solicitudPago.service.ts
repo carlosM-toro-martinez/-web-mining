@@ -548,4 +548,20 @@ export const solicitudPagoService = {
     await registrar(userId, "ANULAR_SOLICITUD_PAGO", { solicitudId: id, numero: solicitud.numero, motivo: data.motivo, estabaPagada: solicitud.estado === "PAGADA" });
     return conFirmasOrdenadas(await obtener(id));
   },
+
+  // Borra la solicitud por completo (ítems y firmas caen en cascada). No toca el
+  // pedido de compra, el proveedor ni sus cuentas. Si era la última del mes, su
+  // número queda libre para la siguiente. Solo queda el rastro en el log.
+  async eliminar(id: string, userId: number) {
+    const solicitud = await obtener(id);
+    const { numero, anio, mes } = solicitud;
+    await prisma.solicitudPago.delete({ where: { id } });
+    await registrar(userId, "ELIMINAR_SOLICITUD_PAGO", {
+      solicitudId: id, numero, anio, mes,
+      beneficiario: solicitud.beneficiarioNombre,
+      total: Number(solicitud.total),
+      estaba: solicitud.estado,
+    });
+    return { id, numero, anio, mes };
+  },
 };

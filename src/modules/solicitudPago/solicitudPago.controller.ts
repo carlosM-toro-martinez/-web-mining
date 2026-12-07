@@ -88,6 +88,9 @@ export const solicitudPagoController = {
   anular: (req: AuthRequest, res: Response) =>
     responder(res, () => solicitudPagoService.anular(idDe(req), req.body, req.user!.id)),
 
+  eliminar: (req: AuthRequest, res: Response) =>
+    responder(res, () => solicitudPagoService.eliminar(idDe(req), req.user!.id)),
+
   firmar: (req: AuthRequest, res: Response) =>
     responder(res, async () => {
       const { id, tipo } = tipoFirmaParamSchema.parse(req.params);

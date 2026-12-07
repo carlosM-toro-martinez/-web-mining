@@ -1,6 +1,6 @@
 import { Router } from "express";
 import type { NextFunction, Response } from "express";
-import { authenticate } from "../../middleware/auth.middleware.js";
+import { authenticate, authorize } from "../../middleware/auth.middleware.js";
 import type { AuthRequest } from "../../middleware/auth.middleware.js";
 import { requirePermiso } from "../../middleware/permiso.middleware.js";
 import { validate } from "../../middleware/validate.middleware.js";
@@ -62,5 +62,8 @@ router.delete("/:id/firmas/:tipo", requirePermisoFirma, solicitudPagoController.
 router.post("/:id/pagar", requirePermiso(RECURSO, "pagar"), validate(pagarSolicitudSchema), solicitudPagoController.pagar);
 router.delete("/:id/pago", requirePermiso(RECURSO, "pagar"), solicitudPagoController.revertirPago);
 router.post("/:id/anular", requirePermiso(RECURSO, "anular"), validate(anularSolicitudSchema), solicitudPagoController.anular);
+
+// Borrado definitivo (pruebas y cargas equivocadas): solo ADMIN, no se puede asignar a otro rol
+router.delete("/:id", authorize(ROL_SUPERADMIN), solicitudPagoController.eliminar);
 
 export default router;
