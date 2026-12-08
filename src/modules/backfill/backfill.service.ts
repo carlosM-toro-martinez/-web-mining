@@ -24,6 +24,9 @@ const CPP_FIJADO: ReadonlyArray<{ codigo: string; anio: number; mes: number; cpp
   { codigo: "99-01-0024", anio: 2026, mes: 9, cpp: "5.349091" },
   // Aceite 06-01-0002: CPP de octubre con el valor inicial registrado (Bs 599,30 en 10 litros).
   { codigo: "06-01-0002", anio: 2026, mes: 10, cpp: "70.504032" },
+  // Gasolina y líquido de freno: CPP de octubre = (valor inicial registrado + compras sin IVA) / (inicial + compras).
+  { codigo: "01-01-0002", anio: 2026, mes: 10, cpp: "6.273113" },
+  { codigo: "06-01-0010", anio: 2026, mes: 10, cpp: "53.45375" },
 ];
 
 async function procesarProductoMes(
