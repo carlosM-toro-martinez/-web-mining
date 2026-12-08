@@ -89,18 +89,22 @@ export async function actualizarRol(
 
 // Reemplaza el conjunto completo de permisos del rol.
 export async function actualizarPermisosRol(id: number, permisos: Array<{ recurso: string; accion: string }>) {
-  const rol = await prisma.rol.findUnique({ where: { id } });
+  const rol = await prisma.rol.findUnique({ where: { id }, include: { permisos: true } });
   if (!rol) throw new HttpError("Rol no encontrado", 404);
   if (rol.codigo === ROL_SUPERADMIN) {
     throw new HttpError("El rol ADMIN tiene acceso total y sus permisos no se pueden editar", 400);
   }
 
-  const invalidos = permisos.filter((p) => !esPermisoValido(p.recurso, p.accion));
+  // Un permiso que el rol ya tenía y que salió del catálogo no se ve en la pantalla, así que el
+  // usuario no puede desmarcarlo: se descarta al guardar en vez de rechazar todo el cambio.
+  const yaTenia = new Set(rol.permisos.map((p) => `${p.recurso}:${p.accion}`));
+  const invalidos = permisos.filter((p) => !esPermisoValido(p.recurso, p.accion) && !yaTenia.has(`${p.recurso}:${p.accion}`));
   if (invalidos.length > 0) {
     throw new HttpError("Hay permisos que no existen en el catálogo", 400, { invalidos });
   }
 
-  const unicos = new Map(permisos.map((p) => [`${p.recurso}:${p.accion}`, p]));
+  const vigentes = permisos.filter((p) => esPermisoValido(p.recurso, p.accion));
+  const unicos = new Map(vigentes.map((p) => [`${p.recurso}:${p.accion}`, p]));
 
   await prisma.$transaction([
     prisma.rolPermiso.deleteMany({ where: { rolId: id } }),
