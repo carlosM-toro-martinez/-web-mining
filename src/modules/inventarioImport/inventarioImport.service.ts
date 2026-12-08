@@ -1,4 +1,3 @@
-import { libroSiAplica, usarPreciosLibro } from "../reportes/libroMensual.js";
 import { Prisma } from "@prisma/client";
 import XLSX from "xlsx";
 import { prisma } from "../../config/prisma.js";
@@ -1529,7 +1528,7 @@ export async function cerrarMes(anio: number, mes: number, userId: number, force
         },
       },
       // @ts-ignore - totalBs available after prisma generate
-      select: { id: true, productoId: true, cantidadRecibida: true, precioUnit: true, totalBs: true, compra: { select: { tieneIva: true, esGasEspecial: true } } },
+      select: { productoId: true, cantidadRecibida: true, precioUnit: true, totalBs: true, compra: { select: { tieneIva: true, esGasEspecial: true } } },
     }),
     // Salidas: misma query que inventario-almacen
     prisma.movimiento.findMany({
@@ -1614,19 +1613,14 @@ export async function cerrarMes(anio: number, mes: number, userId: number, force
   let sumSI = 0, sumING = 0, sumSAL = 0;
   const prodResumenes: ProdResumen[] = [];
 
-  // Desde oct-2026 se guardan exactamente los montos que muestran los reportes.
-  const libro = await libroSiAplica(anio, mes);
-
-  usarPreciosLibro(libro, precioFinalMap);
-
   for (const r of registros) {
     const productoId = r.productoId;
     const compra     = compraMap.get(productoId);
     const precioUnit = precioFinalMap.get(productoId) ?? 0;
 
     const saldoInicial = Number(r.saldoInicial);
-    const ingresoQty   = compra?.qty ?? (libro ? 0 : Number(r.ingresoQty ?? 0));
-    const salidaQty    = salidaQtyMap.get(productoId) ?? (libro ? 0 : Number(r.salidaQty ?? 0));
+    const ingresoQty   = compra?.qty ?? Number(r.ingresoQty ?? 0);
+    const salidaQty    = salidaQtyMap.get(productoId) ?? Number(r.salidaQty ?? 0);
     const saldoFinal   = saldoInicial + ingresoQty - salidaQty;
 
     // Redondeado por producto — idéntico a inventario-almacen
@@ -1635,8 +1629,7 @@ export async function cerrarMes(anio: number, mes: number, userId: number, force
         ? Math.round(Number(r.totalBsInicial) * 100) / 100
         : Math.round(saldoInicial * precioUnit * 100) / 100;
 
-    const enLibro    = libro?.productos.get(productoId);
-    const ingresosBs = libro ? (enLibro?.ingreso ?? 0) / 100 : (compra?.sinIvaRaw ?? 0);
+    const ingresosBs = compra?.sinIvaRaw ?? 0;
     const salidasBs  = salidaBsMap.has(productoId)
       ? salidaBsMap.get(productoId)!
       : salidaQty * precioUnit;
@@ -1649,10 +1642,7 @@ export async function cerrarMes(anio: number, mes: number, userId: number, force
     let effectiveSalidasBs       = salidasBs;
     let effectiveTotalBsRaw      = totalBsRaw;
     let correctedPrecioUnitProm: number | null = null;
-    if (libro) {
-      effectiveTotalBsRaw     = (enLibro?.final ?? 0) / 100;
-      effectiveSalidasBs      = (enLibro?.salida ?? 0) / 100;
-    } else if (saldoFinal === 0 && totalBsRaw < 0 && salidaQty > 0) {
+    if (saldoFinal === 0 && totalBsRaw < 0 && salidaQty > 0) {
       effectiveSalidasBs      = saldoInicialBs + ingresosBs;
       effectiveTotalBsRaw     = 0;
       correctedPrecioUnitProm = effectiveSalidasBs / salidaQty;
@@ -1694,7 +1684,7 @@ export async function cerrarMes(anio: number, mes: number, userId: number, force
     grupoEntries.length - 1,
   );
   const othersGrupoSum = grupoRounded.reduce((s, v, i) => (i !== grupoAbsIdx ? s + v : s), 0);
-  if (!libro) grupoRounded[grupoAbsIdx] = Math.round((T - othersGrupoSum) * 100) / 100;
+  grupoRounded[grupoAbsIdx] = Math.round((T - othersGrupoSum) * 100) / 100;
 
   // Paso 3b: dentro de cada grupo, el absorbedor es el ÚLTIMO producto con raw ≠ 0.
   grupoEntries.forEach(([, prods], gi) => {
@@ -1702,7 +1692,7 @@ export async function cerrarMes(anio: number, mes: number, userId: number, force
     const prodRounded  = prods.map(p => Math.round(p.totalBsRaw * 100) / 100);
     const prodAbsIdx   = prodRounded.reduce((acc, v, i) => (v !== 0 ? i : acc), prods.length - 1);
     const othersProdSum = prodRounded.reduce((s, v, i) => (i !== prodAbsIdx ? s + v : s), 0);
-    if (!libro) prodRounded[prodAbsIdx] = Math.round((grupoTarget - othersProdSum) * 100) / 100;
+    prodRounded[prodAbsIdx] = Math.round((grupoTarget - othersProdSum) * 100) / 100;
     prods.forEach((p, pi) => totalBsAjustadoMap.set(p.productoId, prodRounded[pi]!));
   });
 
@@ -1723,7 +1713,6 @@ export async function cerrarMes(anio: number, mes: number, userId: number, force
       ingresosBs: new Prisma.Decimal(ingresosBs),
       totalBs:    new Prisma.Decimal(totalBsNov),
     };
-    if (libro) updateDataMes.precioUnitProm = precioDecimal.toDecimalPlaces(6);
     if (pr.correctedPrecioUnitProm !== null) {
       updateDataMes.precioUnitProm = new Prisma.Decimal(pr.correctedPrecioUnitProm).toDecimalPlaces(6);
     }

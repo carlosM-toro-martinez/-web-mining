@@ -1,7 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma.js";
 import { assertCppMovilInactivo, esMesCppMovil } from "../../utils/cppMovil.js";
-import { libroSiAplica, type LibroMes } from "../reportes/libroMensual.js";
 
 type ProductoResult = {
   productoId: number;
@@ -31,7 +30,6 @@ async function procesarProductoMes(
   mes: number,
   gasolinaId: number,
   dieselId: number,
-  libro: LibroMes | null,
 ): Promise<{ movs: number; saldoActualizado: boolean; cppFinal: string }> {
   const saldo = await (prisma.saldoMensual.findUnique as any)({
     where: { productoId_anio_mes: { productoId, anio, mes } },
@@ -58,19 +56,7 @@ async function procesarProductoMes(
     ],
   });
 
-  // Desde oct-2026 el CPP es el del libro (parte del valor registrado), igual que en los reportes.
-  const cppLibro = libro?.productos.get(productoId)?.precio ?? 0;
-
   if (movimientos.length === 0) {
-    // Sin movimientos el precio igual debe quedar en valor / cantidad.
-    if (cppLibro > 0) {
-      const precio = new Prisma.Decimal(cppLibro);
-      await prisma.saldoMensual.update({
-        where: { productoId_anio_mes: { productoId, anio, mes } },
-        data: { precioUnitProm: precio, totalBsProm: new Prisma.Decimal(libro!.productos.get(productoId)!.final).div(100) },
-      });
-      return { movs: 0, saldoActualizado: true, cppFinal: precio.toFixed(6) };
-    }
     return { movs: 0, saldoActualizado: false, cppFinal: "0" };
   }
 
@@ -155,8 +141,6 @@ async function procesarProductoMes(
     const fijado = fijadosMes.find(f => f.codigo === prod?.codigo);
     if (fijado) periodCPP = new Prisma.Decimal(fijado.cpp);
   }
-
-  if (cppLibro > 0) periodCPP = new Prisma.Decimal(cppLibro);
 
   // ── PASO 2: Construir updates (cálculo matemático, sin tocar DB aún) ────────────────
   let currentStock    = saldoInicialD;
@@ -291,8 +275,6 @@ export const backfillService = {
           .then(p => p?.id ?? -1)
       : -1;
 
-    const libro = await libroSiAplica(anio, mes);
-
     let totalMovs   = 0;
     let totalSaldos = 0;
     const detalle: ProductoResult[] = [];
@@ -300,7 +282,7 @@ export const backfillService = {
 
     for (const productoId of productoIds) {
       try {
-        const r = await procesarProductoMes(productoId, anio, mes, gasolinaId, dieselId, libro);
+        const r = await procesarProductoMes(productoId, anio, mes, gasolinaId, dieselId);
         totalMovs += r.movs;
         if (r.saldoActualizado) totalSaldos++;
         detalle.push({ productoId, movimientosActualizados: r.movs, cppFinal: r.cppFinal });

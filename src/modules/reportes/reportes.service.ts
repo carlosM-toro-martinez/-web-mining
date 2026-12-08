@@ -1,5 +1,4 @@
 import { prisma } from "../../config/prisma.js";
-import { libroSiAplica, ingresoBsLibro, salidaBsLibro, usarPreciosLibro } from "./libroMensual.js";
 import { logger } from "../../config/logger.js";
 import { cppMovilActivo, esMesCppMovil } from "../../utils/cppMovil.js";
 import { momentosDeRegistro, ordenarMovimientos, simularCadenasReporte } from "../kardex/binCardCadena.js";
@@ -601,11 +600,11 @@ export const reportesService = {
               },
             },
             // @ts-ignore - totalBs available after prisma generate
-            select: { id: true, productoId: true, cantidadRecibida: true, precioUnit: true, totalBs: true, compra: { select: { tieneIva: true, esGasEspecial: true } } },
+            select: { productoId: true, cantidadRecibida: true, precioUnit: true, totalBs: true, compra: { select: { tieneIva: true, esGasEspecial: true } } },
           }),
           prisma.movimiento.findMany({
             where: { tipo: "SALIDA", referencia: { not: "ANULACION_COMPRA" }, ...movFilter },
-            select: { id: true, productoId: true, cantidad: true, referencia: true, referenciaId: true, salidaBs: true },
+            select: { productoId: true, cantidad: true, referencia: true, referenciaId: true, salidaBs: true },
             orderBy: [{ id: "asc" }],
           }),
           prisma.movimiento.findMany({
@@ -614,7 +613,6 @@ export const reportesService = {
           }),
         ]);
         const movil = esMesCppMovil(anio, mes);
-        const libro = await libroSiAplica(anio, mes);
 
         const valesAnuladosIdsBalance = new Set(
           anulacionValeMovs.map(m => m.referenciaId).filter((id): id is string => id !== null),
@@ -635,7 +633,7 @@ export const reportesService = {
           const bsItem = (item as any).totalBs != null ? Number((item as any).totalBs) : qty * Number(item.precioUnit);
           e.qty       += qty;
           e.bs        += bsItem;
-          e.sinIvaRaw += libro ? ingresoBsLibro(libro, item.id) : sinIvaIngresoRaw(bsItem, item.compra.esGasEspecial ?? gasEsp(item.productoId), item.compra.tieneIva);
+          e.sinIvaRaw += sinIvaIngresoRaw(bsItem, item.compra.esGasEspecial ?? gasEsp(item.productoId), item.compra.tieneIva);
           compraMap.set(item.productoId, e);
         }
 
@@ -651,14 +649,13 @@ export const reportesService = {
           const compraFallback = compra && compra.qty > 0 ? menos13(compra.bs / compra.qty) : 0;
           precioFinalMap.set(r.productoId, prom > 0 ? prom : unit > 0 ? unit : compraFallback);
         }
-        usarPreciosLibro(libro, precioFinalMap);
 
         // Salidas: acumulador plano (misma suma lineal que diario-almacenes) + agrupado por producto para display
         let salidaBsRawFlat = 0;
         const salidaBsMap = new Map<number, number>();
         for (const mov of salidasMovs) {
           const precio = precioFinalMap.get(mov.productoId) ?? 0;
-          const contrib = libro ? salidaBsLibro(libro, mov.id) : movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
+          const contrib = movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
           salidaBsRawFlat += contrib;
           salidaBsMap.set(mov.productoId, (salidaBsMap.get(mov.productoId) ?? 0) + contrib);
         }
@@ -709,7 +706,7 @@ export const reportesService = {
           // Para meses cerrados: usar salidaQty guardado (no vales en vivo, que pueden haber cambiado).
           const salidasBs = esCerrado
             ? Number(r.salidaQty) * precio
-            : (salidaBsMap.has(r.productoId) ? salidaBsMap.get(r.productoId)! : libro ? 0 : Number(r.salidaQty) * precio);
+            : (salidaBsMap.has(r.productoId) ? salidaBsMap.get(r.productoId)! : Number(r.salidaQty) * precio);
 
           const entry = grupoMap.get(grupoId)!;
           entry.saldoInicial    += saldoInicialBs;
@@ -863,11 +860,11 @@ export const reportesService = {
               },
             },
             // @ts-ignore - totalBs available after prisma generate
-            select: { id: true, productoId: true, cantidadRecibida: true, precioUnit: true, totalBs: true, compra: { select: { tieneIva: true, esGasEspecial: true } } },
+            select: { productoId: true, cantidadRecibida: true, precioUnit: true, totalBs: true, compra: { select: { tieneIva: true, esGasEspecial: true } } },
           }),
           prisma.movimiento.findMany({
             where: { tipo: "SALIDA", referencia: { not: "ANULACION_COMPRA" }, ...movFilter },
-            select: { id: true, productoId: true, cantidad: true, referencia: true, referenciaId: true, salidaBs: true },
+            select: { productoId: true, cantidad: true, referencia: true, referenciaId: true, salidaBs: true },
             orderBy: [{ id: "asc" }],
           }),
           prisma.movimiento.findMany({
@@ -876,7 +873,6 @@ export const reportesService = {
           }),
         ]);
         const movil = esMesCppMovil(anio, mes);
-        const libro = await libroSiAplica(anio, mes);
 
         const valesAnuladosIdsInv = new Set(
           anulacionValeMovsInv.map(m => m.referenciaId).filter((id): id is string => id !== null),
@@ -896,7 +892,7 @@ export const reportesService = {
           const bsItem = (item as any).totalBs != null ? Number((item as any).totalBs) : qty * Number(item.precioUnit);
           e.qty       += qty;
           e.bs        += bsItem;
-          e.sinIvaRaw += libro ? ingresoBsLibro(libro, item.id) : sinIvaIngresoRaw(bsItem, item.compra.esGasEspecial ?? gasEsp(item.productoId), item.compra.tieneIva);
+          e.sinIvaRaw += sinIvaIngresoRaw(bsItem, item.compra.esGasEspecial ?? gasEsp(item.productoId), item.compra.tieneIva);
           compraMap.set(item.productoId, e);
         }
 
@@ -909,7 +905,6 @@ export const reportesService = {
           const compraFallback = compra && compra.qty > 0 ? menos13(compra.bs / compra.qty) : 0;
           precioFinalMap.set(r.productoId, prom > 0 ? prom : unit > 0 ? unit : compraFallback);
         }
-        usarPreciosLibro(libro, precioFinalMap);
 
         const salidaQtyMap = new Map<number, number>();
         const salidaBsMap  = new Map<number, number>();
@@ -917,7 +912,7 @@ export const reportesService = {
         for (const mov of salidasMovs) {
           salidaQtyMap.set(mov.productoId, (salidaQtyMap.get(mov.productoId) ?? 0) + Number(mov.cantidad));
           const precio = precioFinalMap.get(mov.productoId) ?? 0;
-          const contrib = libro ? salidaBsLibro(libro, mov.id) : movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
+          const contrib = movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
           salidaBsRawFlat += contrib;
           salidaBsMap.set(mov.productoId, (salidaBsMap.get(mov.productoId) ?? 0) + contrib);
         }
@@ -974,8 +969,8 @@ export const reportesService = {
 
           const compra       = compraMap.get(r.productoId);
           const precioUnit   = precioFinalMap.get(r.productoId) ?? 0;
-          const ingresoQty   = compra?.qty ?? (libro ? 0 : Number(r.ingresoQty));
-          const salidaQty    = salidaQtyMap.has(r.productoId) ? salidaQtyMap.get(r.productoId)! : libro ? 0 : Number(r.salidaQty);
+          const ingresoQty   = compra?.qty ?? Number(r.ingresoQty);
+          const salidaQty    = salidaQtyMap.has(r.productoId) ? salidaQtyMap.get(r.productoId)! : Number(r.salidaQty);
           const saldoInicial = Number(r.saldoInicial);
           const saldoFinal   = saldoInicial + ingresoQty - salidaQty;
 
@@ -987,9 +982,7 @@ export const reportesService = {
           // salidasBsProd ya es raw (acumulado sin redondear); redondear una sola vez al calcular totalBs.
           // Si saldoFinal=0 y el resultado es levemente negativo, es ruido de punto flotante del CPP (mismo clamp que backfill).
           const _rawTotalBs   = Math.round((saldoInicialBs + ingresosBs - salidasBsProd) * 100) / 100;
-          const totalBs       = libro
-            ? (libro.productos.get(r.productoId)?.final ?? 0) / 100
-            : (saldoFinal === 0 && _rawTotalBs < 0) ? 0 : _rawTotalBs;
+          const totalBs       = (saldoFinal === 0 && _rawTotalBs < 0) ? 0 : _rawTotalBs;
 
           grupoEntry.subGrupos.get(subGrupoId)!.productos.push({
             codigo: r.producto.codigo,
@@ -1037,7 +1030,7 @@ export const reportesService = {
         const grupoRounded = grupos.map(g => Math.round(g.totalBs * 100) / 100);
         const grupoAbsIdx  = grupoRounded.reduce((acc, v, i) => (v !== 0 ? i : acc), grupos.length - 1);
         const othersGrupoSum = grupoRounded.reduce((s, v, i) => (i !== grupoAbsIdx ? s + v : s), 0);
-        if (!libro) grupoRounded[grupoAbsIdx] = Math.round((totalGeneral - othersGrupoSum) * 100) / 100;
+        grupoRounded[grupoAbsIdx] = Math.round((totalGeneral - othersGrupoSum) * 100) / 100;
 
         const gruposFinales = grupos.map((g, gi) => {
           const grupoTotalBs = grupoRounded[gi]!;
@@ -1057,7 +1050,7 @@ export const reportesService = {
           );
           const prodAbsIdx    = prodRounded.reduce((acc, v, i) => (v !== 0 ? i : acc), allProds.length - 1);
           const othersProdSum = prodRounded.reduce((s, v, i) => (i !== prodAbsIdx ? s + v : s), 0);
-          if (!libro) prodRounded[prodAbsIdx] = Math.round((grupoTotalBs - othersProdSum) * 100) / 100;
+          prodRounded[prodAbsIdx] = Math.round((grupoTotalBs - othersProdSum) * 100) / 100;
 
           allProds.forEach(([si, pi], idx) => {
             subGruposClone[si]!.productos[pi]!.totalBs = prodRounded[idx]!;
@@ -1068,7 +1061,7 @@ export const reportesService = {
 
         // Desde sept-2026 el Inventario General muestra, grupo por grupo, lo mismo que el Balance Mensual.
         // Los meses anteriores ya fueron entregados y se dejan como estaban.
-        if (!libro && anio * 100 + mes >= INVENTARIO_IGUAL_A_BALANCE_DESDE) {
+        if (anio * 100 + mes >= INVENTARIO_IGUAL_A_BALANCE_DESDE) {
           const balance = (await reportesService.getBalanceMensual({ anioInicio: anio, mesInicio: mes, anioFin: anio, mesFin: mes })).meses[0]!;
           const porGrupo = new Map(balance.grupos.map((g: any) => [g.grupoCodigo, g]));
 
@@ -1133,8 +1126,6 @@ export const reportesService = {
         const esEspecialMes = (anio > 2025) || (anio === 2025 && mes >= 11);
         const gasEsp = (pid: number) => esEspecialMes && (pid === gasolinaId || (anio === 2026 && (mes === 2 || mes === 3) && pid === dieselId));
 
-        const libro = await libroSiAplica(anio, mes);
-
         // Fuente: CompraItem con precio real de compra, excluyendo compras anuladas.
         // La fecha se toma de fechaOperacion, luego recibidoAt, luego createdAt (igual que otros reportes).
         const compraItems = await prisma.compraItem.findMany({
@@ -1175,7 +1166,7 @@ export const reportesService = {
           const bsItem = (item as any).totalBs != null ? Number((item as any).totalBs) : qty * precio;
           entry.ingresoQty += qty;
           entry.ingresosBs += bsItem;
-          entry.sinIvaRaw  += libro ? ingresoBsLibro(libro, item.id) : sinIvaIngresoRaw(bsItem, item.compra.esGasEspecial ?? gasEsp(pid), item.compra.tieneIva);
+          entry.sinIvaRaw  += sinIvaIngresoRaw(bsItem, item.compra.esGasEspecial ?? gasEsp(pid), item.compra.tieneIva);
         }
 
         const grupoMap = new Map<
@@ -1364,15 +1355,13 @@ export const reportesService = {
         const prodMap = new Map<number, ProdEntry>();
         let salidaBsRawFlat = 0;
         const movil = esMesCppMovil(anio, mes);
-        const libro = await libroSiAplica(anio, mes);
-        usarPreciosLibro(libro, precioHistoricoMap);
         for (const mov of movimientos) {
           const pid = mov.productoId;
           if (!prodMap.has(pid)) {
             prodMap.set(pid, { producto: mov.producto, salidaQty: 0, salidaBsRaw: 0 });
           }
           const precio = precioHistoricoMap.get(pid) ?? 0;
-          const contrib = libro ? salidaBsLibro(libro, mov.id) : movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
+          const contrib = movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
           salidaBsRawFlat += contrib;
           const entry = prodMap.get(pid)!;
           entry.salidaQty   += Number(mov.cantidad);
@@ -1773,8 +1762,6 @@ export const reportesService = {
         // Group by funcionGasto.codigo (SUB CENTRO) × centroCosto.codigo (SUB CUENTA)
         const lineaMap = new Map<string, { subCuenta: string; subCentro: string; subCentroNombre: string; importeBs: number }>();
         const movil = esMesCppMovil(anio, mes);
-        const libro = await libroSiAplica(anio, mes);
-        usarPreciosLibro(libro, precioMap);
 
         for (const mov of movimientos) {
           if (!mov.cuenta) continue;
@@ -1787,7 +1774,7 @@ export const reportesService = {
           if (!lineaMap.has(key)) {
             lineaMap.set(key, { subCuenta, subCentro, subCentroNombre: mov.cuenta.funcionGasto.nombre, importeBs: 0 });
           }
-          lineaMap.get(key)!.importeBs += libro ? salidaBsLibro(libro, mov.id) : movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
+          lineaMap.get(key)!.importeBs += movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
         }
 
         const lineas = [...lineaMap.values()]
@@ -1838,7 +1825,7 @@ export const reportesService = {
           if (!mov.cuenta) continue;
           const _psDetalle2 = precioMap.get(mov.productoId);
           const precio = (_psDetalle2 != null && _psDetalle2 > 0) ? _psDetalle2 : (compraAvgDetalle.get(mov.productoId) ?? Number(mov.precioUnit));
-          const importeBs = libro ? salidaBsLibro(libro, mov.id) : movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
+          const importeBs = movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
           const cc = mov.cuenta.codigoCompleto;
           const esTransporte = mov.cuenta.sectorId !== null;
 
@@ -1951,7 +1938,7 @@ export const reportesService = {
                 ],
               },
             },
-            select: { id: true, productoId: true, cantidadRecibida: true, precioUnit: true, totalBs: true, compra: { select: { tieneIva: true, esGasEspecial: true } } },
+            select: { productoId: true, cantidadRecibida: true, precioUnit: true, totalBs: true, compra: { select: { tieneIva: true, esGasEspecial: true } } },
           }),
           prisma.movimiento.findMany({
             where: {
@@ -2004,8 +1991,6 @@ export const reportesService = {
           m => !(m.referencia === "VALE" && m.referenciaId !== null && valesAnuladosIdsDiario.has(m.referenciaId)),
         );
 
-        const libro = await libroSiAplica(anio, mes);
-
         // Mapa de vales del mes (excluye anulados) para lookup rápido por ID
         const valeInfoMap = new Map<string, any>(
           valesDelMes
@@ -2026,7 +2011,7 @@ export const reportesService = {
           const esGas  = (item.compra as any).esGasEspecial ?? gasEsp(item.productoId);
           e.totalBs   += bsItem;
           e.qty        += qty;
-          e.sinIvaRaw  += libro ? ingresoBsLibro(libro, item.id) : sinIvaIngresoRaw(bsItem, esGas, item.compra.tieneIva);
+          e.sinIvaRaw  += sinIvaIngresoRaw(bsItem, esGas, item.compra.tieneIva);
           compraAccDiario.set(item.productoId, e);
         }
         const compraAvgDiario = new Map<number, number>(
@@ -2107,7 +2092,6 @@ export const reportesService = {
         // Acumulador plano: misma suma lineal que balance-mensual (orderBy id) → resultado IEEE754 idéntico
         let importeBsRawFlat = 0;
         const movil = esMesCppMovil(anio, mes);
-        usarPreciosLibro(libro, precioMap);
 
         for (const mov of movimientos) {
           if (!mov.cuenta || !mov.cuentaId) continue;
@@ -2120,7 +2104,7 @@ export const reportesService = {
             : (_ps != null && _ps > 0)
               ? _ps
               : _compraFallback > 0 ? menos13(_compraFallback) : Number(mov.precioUnit);
-          const importeBs    = libro ? salidaBsLibro(libro, mov.id) : movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
+          const importeBs    = movil ? Number(mov.salidaBs) : Number(mov.cantidad) * precio;
           importeBsRawFlat  += importeBs;
           const sectorKey    = mov.cuenta.sectorId ?? -1;
           const esTransporte = mov.cuenta.sectorId !== null;
@@ -2490,10 +2474,6 @@ export const reportesService = {
       m => !(m.referencia === "VALE" && m.referenciaId !== null && valesAnuladosIds.has(m.referenciaId)),
     );
 
-    const libros = new Map(
-      await Promise.all(rangoMeses.map(async ({ anio, mes }) => [anio * 100 + mes, await libroSiAplica(anio, mes)] as const)),
-    );
-
     const items = movimientos.map(m => {
       // Determinar el período del movimiento
       const pAnio = m.periodoAnio ?? m.createdAt.getUTCFullYear();
@@ -2501,10 +2481,9 @@ export const reportesService = {
       // Precio: SaldoMensual del período → fallback al precio del movimiento.
       // Con CPP móvil cada salida vale lo que registró el kardex.
       const movil       = esMesCppMovil(pAnio, pMes);
-      const libro       = libros.get(pAnio * 100 + pMes);
-      const precioSaldo = libro?.productos.get(m.productoId)?.precio || precioMesMap.get(precioMesKey(m.productoId, pAnio, pMes));
+      const precioSaldo = precioMesMap.get(precioMesKey(m.productoId, pAnio, pMes));
       const precioUnit  = movil || precioSaldo == null || precioSaldo <= 0 ? Number(m.precioUnit) : precioSaldo;
-      const importeBs   = libro ? salidaBsLibro(libro, m.id) : movil ? Number(m.salidaBs) : Math.round(Number(m.cantidad) * precioUnit * 100) / 100;
+      const importeBs   = movil ? Number(m.salidaBs) : Math.round(Number(m.cantidad) * precioUnit * 100) / 100;
       return {
         id:             m.id,
         fecha:          m.createdAt,
@@ -2569,8 +2548,6 @@ export const reportesService = {
         const esEspecialMes = (anio > 2025) || (anio === 2025 && mes >= 11);
         const gasEsp = (pid: number) => esEspecialMes && (pid === gasolinaId || (anio === 2026 && (mes === 2 || mes === 3) && pid === dieselId));
 
-        const libro = await libroSiAplica(anio, mes);
-
         const comprasRaw = await prisma.compra.findMany({
           where: {
             estado: { not: "ANULADA" },
@@ -2610,7 +2587,7 @@ export const reportesService = {
             const precioUnit  = Number(item.precioUnit);
             const importeBsRaw    = item.totalBs != null ? Number(item.totalBs) : cantidad * precioUnit;
             // × 0.87 por producto con todos los decimales, sin redondear al acumular
-            const importeSinIVARaw = libro ? ingresoBsLibro(libro, item.id) : sinIvaIngresoRaw(importeBsRaw, c.esGasEspecial ?? gasEsp(pid), c.tieneIva);
+            const importeSinIVARaw = sinIvaIngresoRaw(importeBsRaw, c.esGasEspecial ?? gasEsp(pid), c.tieneIva);
             compraBsRaw    += importeBsRaw;
             compraSinIVARaw += importeSinIVARaw;
             return {
