@@ -16,6 +16,7 @@ import biometricRoutes from "../modules/biometric/biometric.routes.js";
 // iclock routes are mounted at root level in app.ts (ADMS protocol, not under /api)
 import pedidosRoutes from "../modules/pedidos/pedidos.routes.js";
 import inventarioImportRoutes from "../modules/inventarioImport/inventarioImport.routes.js";
+import bitacoraAjustesRoutes from "../modules/bitacoraAjustes/bitacoraAjustes.routes.js";
 import personalRoutes from "../modules/personal/personal.routes.js";
 import rolesRoutes from "../modules/roles/roles.routes.js";
 import eppRoutes from "../modules/epp/epp.routes.js";
@@ -95,6 +96,7 @@ router.use("/roles", rolesRoutes);
 router.use("/epp", eppRoutes);
 router.use("/ambiental", ambientalRoutes);
 router.use("/backfill", backfillRoutes);
+router.use("/bitacora-ajustes", bitacoraAjustesRoutes);
 router.use("/tareas", tareasRoutes);
 router.use("/notificaciones", notificacionesRoutes);
 

@@ -229,6 +229,12 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
         acciones: [VER],
       },
       {
+        clave: "inventario.bitacora_ajustes",
+        nombre: "Bitácora de ajustes",
+        descripcion: "Ver los ajustes de inventario y sus motivos. Registrar solo anota la explicación: no cambia stock, saldos ni precios.",
+        acciones: [VER, { clave: "registrar", nombre: "Registrar motivo de ajuste" }],
+      },
+      {
         clave: "inventario.contabilidad",
         nombre: "Contabilidad",
         descripcion: "Editar = crear y modificar centros de costo, funciones de gasto, sectores y cuentas contables.",
