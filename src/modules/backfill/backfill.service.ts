@@ -22,6 +22,8 @@ const CPP_FIJADO: ReadonlyArray<{ codigo: string; anio: number; mes: number; cpp
   // Con 6,4346 el total de septiembre queda en -4,57.
   { codigo: "99-01-0024", anio: 2026, mes: 8, cpp: "5.349091" },
   { codigo: "99-01-0024", anio: 2026, mes: 9, cpp: "5.349091" },
+  // Aceite 06-01-0002: CPP de octubre con el valor inicial registrado (Bs 599,30 en 10 litros).
+  { codigo: "06-01-0002", anio: 2026, mes: 10, cpp: "70.504032" },
 ];
 
 async function procesarProductoMes(
