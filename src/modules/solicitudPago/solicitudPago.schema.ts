@@ -37,6 +37,8 @@ const baseSolicitud = {
   fecha: z.coerce.date(),
   solicitadoPor: z.string().trim().max(200).default(""),
   cotizacion: z.string().trim().max(120).optional().nullable(),
+  // Para dónde es lo que se compra: se imprime en el formulario
+  destino: z.string().trim().max(120).optional().nullable(),
   informeUso: textoOpcional,
   observaciones: textoOpcional,
   proveedorId: z.number().int().positive().optional().nullable(),

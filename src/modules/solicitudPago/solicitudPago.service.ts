@@ -22,6 +22,22 @@ const ETIQUETA_FIRMA: Record<TipoFirma, string> = {
   ADMINISTRADOR: "Administración",
 };
 
+// Si el proveedor no tenía NIT, queda guardado el que se escribió en la solicitud para la próxima vez.
+// Nunca se pisa un NIT que ya tenga (si falla, no frena la solicitud).
+async function recordarNit(userId: number, proveedorId?: number | null, nit?: string | null) {
+  const valor = nit?.trim();
+  if (!proveedorId || !valor) return;
+  try {
+    const { count } = await prisma.proveedor.updateMany({
+      where: { id: proveedorId, OR: [{ nit: null }, { nit: "" }] },
+      data: { nit: valor },
+    });
+    if (count) await registrar(userId, "UPDATE_PROVEEDOR", { proveedorId, nit: valor, origen: "solicitud de pago" });
+  } catch (error) {
+    logger.warn({ error, proveedorId }, "No se pudo guardar el NIT del proveedor");
+  }
+}
+
 // La cuenta usada queda guardada en el proveedor para la próxima solicitud (si falla, no frena la solicitud)
 async function recordarCuenta(proveedorId?: number | null, banco?: string | null, cuenta?: string | null) {
   const b = banco?.trim();
@@ -220,6 +236,7 @@ export const solicitudPagoService = {
               fecha: data.fecha,
               solicitadoPor: data.solicitadoPor || defaults.solicitadoPor,
               cotizacion: data.cotizacion || null,
+              destino: data.destino || null,
               informeUso: data.informeUso || null,
               observaciones: data.observaciones || null,
               total,
@@ -244,6 +261,7 @@ export const solicitudPagoService = {
         });
         await registrar(userId, "CREATE_SOLICITUD_PAGO", { solicitudId: creada.id, empresa, numero: creada.numero, anio, mes, total: Number(total) });
         await recordarCuenta(data.proveedorId, data.banco, data.cuenta);
+        await recordarNit(userId, data.proveedorId, data.beneficiarioNit);
         await guardarFirmantes(empresa, data);
         logger.info({ userId, solicitudId: creada.id, action: "CREATE_SOLICITUD_PAGO" }, "Solicitud de pago creada");
         return conFirmasOrdenadas(creada);
@@ -312,6 +330,8 @@ export const solicitudPagoService = {
           fecha: data.fecha,
           solicitadoPor: data.solicitadoPor,
           cotizacion: data.cotizacion || null,
+          // Si no llega (pantalla sin actualizar) se conserva el que tenía
+          ...(data.destino !== undefined ? { destino: data.destino || null } : {}),
           informeUso: data.informeUso || null,
           observaciones: data.observaciones || null,
           total,
@@ -338,6 +358,7 @@ export const solicitudPagoService = {
     });
 
     await recordarCuenta(data.proveedorId, data.banco, data.cuenta);
+    await recordarNit(userId, data.proveedorId, data.beneficiarioNit);
     await guardarFirmantes(actual.empresa, data);
     await registrar(userId, "UPDATE_SOLICITUD_PAGO", { solicitudId: id, numero: actualizada.numero, total: Number(total) });
     return conFirmasOrdenadas(actualizada);
@@ -360,6 +381,7 @@ export const solicitudPagoService = {
           { beneficiarioNit: texto },
           { numeroFactura: texto },
           { cotizacion: texto },
+          { destino: texto },
           { informeUso: texto },
           { items: { some: { descripcion: texto } } },
           ...(Number.isInteger(numero) ? [{ numero }] : []),

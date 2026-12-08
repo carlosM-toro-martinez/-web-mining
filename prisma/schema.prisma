@@ -1649,6 +1649,7 @@ model SolicitudPago {
   fecha                 DateTime               @db.Date
   solicitadoPor         String                 @default("")
   cotizacion            String?
+  destino               String?
   informeUso            String?
   observaciones         String?
   total                 Decimal                @db.Decimal(14, 2)
