@@ -43,6 +43,7 @@ model User {
   notificaciones             Notificacion[]           @relation("NotificacionDestino")
   pedidosLocales             PedidoLocal[]            @relation("PedidoLocalSolicitante")
   pedidosLocalesRevisados    PedidoLocalLinea[]       @relation("PedidoLocalRevisor")
+  cotizacionesPedidosLocales CotizacionPedidoLocal[]  @relation("CotizacionPedidoLocalAutor")
   anulacionesCompra          AnulacionCompra[]
   anulacionesFormulario101   AnulacionFormulario101[]
   anulacionesGastoCaja       AnulacionGastoCaja[]
@@ -219,18 +220,19 @@ model Movimiento {
 }
 
 model Proveedor {
-  pedidosLocalesLineas PedidoLocalLinea[]   @relation("PedidoLocalLineaProveedor")
-  id                   Int                  @id @default(autoincrement())
-  nombre               String
-  contacto             String?
-  lugar                String?
-  nit                  String?
-  razonSocial          String?
-  compras              Compra[]
-  pedidos              Pedido[]
-  solicitudesPago      SolicitudPago[]
-  cuentas              ProveedorCuenta[]
-  facturasElectronicas FacturaElectronica[]
+  pedidosLocalesLineas       PedidoLocalLinea[]      @relation("PedidoLocalLineaProveedor")
+  cotizacionesPedidosLocales CotizacionPedidoLocal[] @relation("CotizacionPedidoLocalProveedor")
+  id                         Int                     @id @default(autoincrement())
+  nombre                     String
+  contacto                   String?
+  lugar                      String?
+  nit                        String?
+  razonSocial                String?
+  compras                    Compra[]
+  pedidos                    Pedido[]
+  solicitudesPago            SolicitudPago[]
+  cuentas                    ProveedorCuenta[]
+  facturasElectronicas       FacturaElectronica[]
 }
 
 model Pedido {
@@ -2039,27 +2041,28 @@ model PedidoLocal {
 }
 
 model PedidoLocalLinea {
-  id               String                    @id @default(uuid())
+  id               String                       @id @default(uuid())
   pedidoId         String
   orden            Int
   // Producto del catálogo si lo eligió quien pidió; si no, solo texto
   productoId       Int?
   descripcion      String
   unidad           String
-  cantidad         Decimal                   @db.Decimal(12, 2)
-  estado           EstadoLineaPedidoLocal    @default(PENDIENTE)
-  cantidadAprobada Decimal?                  @db.Decimal(12, 2)
+  cantidad         Decimal                      @db.Decimal(12, 2)
+  estado           EstadoLineaPedidoLocal       @default(PENDIENTE)
+  cantidadAprobada Decimal?                     @db.Decimal(12, 2)
   // Motivo del rechazo o de "no se comprará"
   motivo           String?
   revisadoPorId    Int?
   revisadoAt       DateTime?
   // A qué proveedor se comprará (lo elige quien aprueba; opcional)
   proveedorId      Int?
-  pedido           PedidoLocal               @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
-  proveedor        Proveedor?                @relation("PedidoLocalLineaProveedor", fields: [proveedorId], references: [id], onDelete: SetNull)
-  producto         Producto?                 @relation(fields: [productoId], references: [id])
-  revisadoPor      User?                     @relation("PedidoLocalRevisor", fields: [revisadoPorId], references: [id])
+  pedido           PedidoLocal                  @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  proveedor        Proveedor?                   @relation("PedidoLocalLineaProveedor", fields: [proveedorId], references: [id], onDelete: SetNull)
+  producto         Producto?                    @relation(fields: [productoId], references: [id])
+  revisadoPor      User?                        @relation("PedidoLocalRevisor", fields: [revisadoPorId], references: [id])
   asignaciones     SolicitudPagoAsignacion[]
+  cotizaciones     CotizacionPedidoLocalLinea[]
 
   @@index([pedidoId])
   @@index([estado])
@@ -2080,5 +2083,38 @@ model SolicitudPagoAsignacion {
   recepciones     RecepcionSolicitudLinea[]
 
   @@index([solicitudItemId])
+  @@index([pedidoLineaId])
+}
+
+// Pedido de cotización que se le manda a un proveedor: las cosas aprobadas que
+// todavía faltan comprar, con la cantidad que se le pide. El Nº es correlativo por año.
+model CotizacionPedidoLocal {
+  id          String                       @id @default(uuid())
+  anio        Int
+  numero      Int
+  proveedorId Int
+  creadoPorId Int
+  nota        String?
+  createdAt   DateTime                     @default(now())
+  proveedor   Proveedor                    @relation("CotizacionPedidoLocalProveedor", fields: [proveedorId], references: [id])
+  creadoPor   User                         @relation("CotizacionPedidoLocalAutor", fields: [creadoPorId], references: [id])
+  lineas      CotizacionPedidoLocalLinea[]
+
+  @@unique([anio, numero])
+  @@index([proveedorId])
+}
+
+model CotizacionPedidoLocalLinea {
+  id            String                @id @default(uuid())
+  cotizacionId  String
+  pedidoLineaId String?
+  orden         Int
+  descripcion   String
+  unidad        String
+  cantidad      Decimal               @db.Decimal(12, 2)
+  cotizacion    CotizacionPedidoLocal @relation(fields: [cotizacionId], references: [id], onDelete: Cascade)
+  pedidoLinea   PedidoLocalLinea?     @relation(fields: [pedidoLineaId], references: [id], onDelete: SetNull)
+
+  @@index([cotizacionId])
   @@index([pedidoLineaId])
 }

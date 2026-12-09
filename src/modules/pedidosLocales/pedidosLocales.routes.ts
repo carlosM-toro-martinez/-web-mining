@@ -56,6 +56,22 @@ router.get("/proveedores", (req: AuthRequest, res) =>
   void responder(res, async () => ({ proveedores: await s.buscarProveedores(actor(req), z.object({ q: z.string().trim().max(100).optional() }).parse(req.query).q) })),
 );
 
+router.post("/proveedores", (req: AuthRequest, res) =>
+  void responder(res, async () => s.crearProveedor(actor(req), z.object({ nombre: z.string().trim().min(2).max(160), nit: z.string().trim().max(40).optional().nullable() }).parse(req.body))),
+);
+
+// Cotizaciones para proveedores: quien aprueba o quien arma solicitudes de pago
+const paraCotizar = requireAlgunPermiso(["pagos.solicitudes", "crear"], ["pagos.solicitudes", "editar"], ["pedidosLocales.aprobacion", "aprobar"]);
+router.get("/cotizaciones", paraCotizar, (req: AuthRequest, res) =>
+  void responder(res, async () => ({ cotizaciones: await s.listarCotizaciones(z.object({ proveedorId: z.coerce.number().int().positive().optional() }).parse(req.query)) })),
+);
+router.get("/cotizaciones/:id", paraCotizar, (req: AuthRequest, res) => void responder(res, () => s.obtenerCotizacion(String(req.params.id))));
+router.post("/cotizaciones", paraCotizar, (req: AuthRequest, res) =>
+  void responder(res, async () =>
+    s.crearCotizacion(actor(req), z.object({ proveedorId: z.number().int().positive(), lineaIds: z.array(z.string().min(1)).min(1).max(200), nota: z.string().trim().max(500).optional().nullable() }).parse(req.body)),
+  ),
+);
+
 router.get("/", (req: AuthRequest, res) =>
   void responder(res, async () => s.listar(actor(req), listaQuerySchema.parse(req.query))),
 );

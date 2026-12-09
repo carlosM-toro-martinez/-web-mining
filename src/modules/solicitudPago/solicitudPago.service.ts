@@ -4,6 +4,7 @@ import { logger } from "../../config/logger.js";
 import { HttpError } from "../../errors/http.error.js";
 import { tieneRecepciones } from "../almacenSolicitud/almacenSolicitud.service.js";
 import { notificar } from "../notificaciones/notificaciones.service.js";
+import { cerrarFaltantes } from "../pedidosLocales/pedidosLocales.compras.js";
 import { descripcionDocumento, referenciaDocumento, validarAsignaciones } from "../pedidosLocales/pedidosLocales.compras.js";
 import { EMPRESA_SOLICITUDES, TIPOS_FIRMA } from "./solicitudPago.schema.js";
 import type {
@@ -198,13 +199,22 @@ async function avisarPedidos(solicitudId: string, tipo: "EN_COMPRA" | "PAGADA") 
   try {
     const asignaciones = await prisma.solicitudPagoAsignacion.findMany({
       where: { solicitudItem: { solicitudId } },
-      select: { pedidoLinea: { select: { descripcion: true, pedido: { select: { id: true, numero: true, solicitanteId: true } } } } },
+      select: { cantidad: true, pedidoLinea: { select: { id: true, descripcion: true, unidad: true, cantidadAprobada: true, pedido: { select: { id: true, numero: true, solicitanteId: true } } } } },
     });
+    // Si lo que se compra es menos de lo aprobado, se dice cuánto falta
+    const compradoPorLinea = new Map<string, number>();
+    for (const a of asignaciones) compradoPorLinea.set(a.pedidoLinea.id, (compradoPorLinea.get(a.pedidoLinea.id) ?? 0) + Number(a.cantidad));
     const porPedido = new Map<string, { numero: number; userId: number; cosas: string[] }>();
     for (const a of asignaciones) {
       const p = a.pedidoLinea.pedido;
       const actual = porPedido.get(p.id) ?? { numero: p.numero, userId: p.solicitanteId, cosas: [] };
-      actual.cosas.push(a.pedidoLinea.descripcion);
+      const aprobada = Number(a.pedidoLinea.cantidadAprobada ?? 0);
+      const comprado = compradoPorLinea.get(a.pedidoLinea.id) ?? 0;
+      actual.cosas.push(
+        tipo === "EN_COMPRA" && comprado < aprobada - 0.0001
+          ? `${a.pedidoLinea.descripcion} (se compra ${comprado} de ${aprobada} ${a.pedidoLinea.unidad})`
+          : a.pedidoLinea.descripcion,
+      );
       porPedido.set(p.id, actual);
     }
     await notificar(
@@ -356,6 +366,7 @@ export const solicitudPagoService = {
         await recordarNit(userId, data.proveedorId, data.beneficiarioNit);
         await guardarFirmantes(empresa, data);
         logger.info({ userId, solicitudId: creada.id, action: "CREATE_SOLICITUD_PAGO" }, "Solicitud de pago creada");
+        await cerrarFaltantes(items.flatMap((i) => i.pedidos.filter((a) => a.cerrarFaltante).map((a) => a.pedidoLineaId)), userId);
         if (conPedidos(items)) await avisarPedidos(creada.id, "EN_COMPRA");
         return conFirmasOrdenadas(creada);
       } catch (error) {
@@ -455,6 +466,7 @@ export const solicitudPagoService = {
     await recordarNit(userId, data.proveedorId, data.beneficiarioNit);
     await guardarFirmantes(actual.empresa, data);
     await registrar(userId, "UPDATE_SOLICITUD_PAGO", { solicitudId: id, numero: actualizada.numero, total: Number(total) });
+    await cerrarFaltantes(items.flatMap((i) => i.pedidos.filter((a) => a.cerrarFaltante).map((a) => a.pedidoLineaId)), userId);
     const habiaPedidos = actual.items.some((i) => i.asignaciones.length > 0);
     if (conPedidos(items) && !habiaPedidos) await avisarPedidos(id, "EN_COMPRA");
     return conFirmasOrdenadas(actualizada);

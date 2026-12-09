@@ -10,6 +10,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma.js";
 import { HttpError } from "../../errors/http.error.js";
+import { emitirAUsuarios } from "../../config/socket.js";
 import { notificar } from "../notificaciones/notificaciones.service.js";
 import { ROL_SUPERADMIN } from "../roles/permisos.catalogo.js";
 import { obtenerPermisosUsuario, tienePermiso } from "../roles/permisos.service.js";
@@ -395,6 +396,19 @@ export async function editar(actor: Actor, id: string, dto: EditarPedidoDTO) {
   return presentar(pedido, actor);
 }
 
+// El aviso «pedido por aprobar» deja de sonar cuando ya no hay nada por aprobar
+// (se revisó todo o lo canceló quien lo hizo), aunque nadie lo haya abierto.
+async function cerrarAvisosPorAprobar(pedidoId: string) {
+  try {
+    const avisos = await prisma.notificacion.findMany({ where: { tipo: "PEDIDO_LOCAL_NUEVO", enlace: `/pedidos-locales/${pedidoId}`, leida: false }, select: { userId: true } });
+    if (avisos.length === 0) return;
+    await prisma.notificacion.updateMany({ where: { tipo: "PEDIDO_LOCAL_NUEVO", enlace: `/pedidos-locales/${pedidoId}`, leida: false }, data: { leida: true } });
+    emitirAUsuarios(avisos.map((a) => a.userId), "notificacion:nueva");
+  } catch {
+    // no es crítico
+  }
+}
+
 export async function cancelar(actor: Actor, id: string) {
   await exigirUso(actor);
   const pedido = await prisma.$transaction(async (tx) => {
@@ -402,6 +416,7 @@ export async function cancelar(actor: Actor, id: string) {
     exigirEditable(actual, actor);
     return tx.pedidoLocal.update({ where: { id }, data: { canceladoAt: new Date() }, include: incluir });
   });
+  await cerrarAvisosPorAprobar(id);
   return presentar(pedido, actor);
 }
 
@@ -445,6 +460,8 @@ export async function revisar(actor: Actor, id: string, dto: RevisionDTO) {
     const pedido = await tx.pedidoLocal.findUniqueOrThrow({ where: { id }, include: incluir });
     return { pedido, aprobadas, rechazadas };
   });
+
+  if (pedido.lineas.every((l) => l.estado !== "PENDIENTE")) await cerrarAvisosPorAprobar(id);
 
   if (pedido.solicitanteId !== actor.id) {
     const partes = [aprobadas ? `${aprobadas} aprobada${aprobadas === 1 ? "" : "s"}` : "", rechazadas ? `${rechazadas} rechazada${rechazadas === 1 ? "" : "s"}` : ""].filter(Boolean);
@@ -571,4 +588,104 @@ export async function buscarProveedores(actor: Actor, texto: string | undefined)
   });
 }
 
-export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, porComprar, buscarProveedores };
+// Proveedor nuevo desde la pantalla de aprobar (si ya existe uno igual, se usa ese)
+export async function crearProveedor(actor: Actor, dto: { nombre: string; nit?: string | null | undefined }) {
+  const c = await exigirUso(actor);
+  if (!c.puedeAprobar) throw new HttpError("No puedes aprobar pedidos", 403);
+  const nombre = dto.nombre.trim().replace(/\s+/g, " ");
+  if (nombre.length < 2) throw new HttpError("Escribe el nombre del proveedor");
+  const nit = dto.nit?.trim() || null;
+  const igual = await prisma.proveedor.findFirst({
+    where: { OR: [{ nombre: { equals: nombre, mode: "insensitive" } }, ...(nit ? [{ nit }] : [])] },
+    select: { id: true, nombre: true, nit: true },
+  });
+  if (igual) return { ...igual, yaExistia: true };
+  const nuevo = await prisma.proveedor.create({ data: { nombre, nit }, select: { id: true, nombre: true, nit: true } });
+  return { ...nuevo, yaExistia: false };
+}
+
+// ── Cotizaciones: lo aprobado que se le pide cotizar a un proveedor ─────────
+const incluirCotizacion = {
+  proveedor: { select: { id: true, nombre: true, nit: true, contacto: true, lugar: true } },
+  creadoPor: { select: { id: true, nombre: true } },
+  lineas: { orderBy: { orden: "asc" as const } },
+} satisfies Prisma.CotizacionPedidoLocalInclude;
+
+function presentarCotizacion(c: Prisma.CotizacionPedidoLocalGetPayload<{ include: typeof incluirCotizacion }>) {
+  return {
+    id: c.id,
+    anio: c.anio,
+    numero: c.numero,
+    creadoEn: c.createdAt.toISOString(),
+    nota: c.nota,
+    proveedor: c.proveedor,
+    creadoPor: c.creadoPor,
+    lineas: c.lineas.map((l) => ({ id: l.id, orden: l.orden, descripcion: l.descripcion, unidad: l.unidad, cantidad: Number(l.cantidad), pedidoLineaId: l.pedidoLineaId })),
+  };
+}
+
+export async function crearCotizacion(actor: Actor, dto: { proveedorId: number; lineaIds: string[]; nota?: string | null | undefined }) {
+  const proveedor = await prisma.proveedor.findUnique({ where: { id: dto.proveedorId }, select: { id: true } });
+  if (!proveedor) throw new HttpError("Proveedor no encontrado", 404);
+  const ids = [...new Set(dto.lineaIds)];
+  const lineas = await prisma.pedidoLocalLinea.findMany({
+    where: { id: { in: ids } },
+    include: { pedido: { select: { numero: true, canceladoAt: true, empresa: true } }, asignaciones: { where: asignacionVigente, select: { cantidad: true } } },
+  });
+  if (lineas.length !== ids.length) throw new HttpError("Una de las cosas elegidas ya no existe", 400);
+  const filas = lineas
+    .sort((a, b) => a.pedido.numero - b.pedido.numero || a.orden - b.orden)
+    .map((l) => {
+      if (l.estado !== "APROBADA" || l.pedido.canceladoAt || l.pedido.empresa !== "MARTE") throw new HttpError(`"${l.descripcion}" ya no está aprobado para comprar`, 409);
+      const libre = r2(Number(l.cantidadAprobada ?? 0) - l.asignaciones.reduce((a, x) => a + Number(x.cantidad), 0));
+      if (libre <= 0) throw new HttpError(`"${l.descripcion}" ya se compró completo`, 409);
+      return { linea: l, libre };
+    });
+  if (filas.length === 0) throw new HttpError("Elige al menos una cosa para cotizar");
+
+  const anio = new Date().getFullYear();
+  for (let intento = 1; intento <= 5; intento += 1) {
+    try {
+      const creada = await prisma.$transaction(async (tx) => {
+        const max = await tx.cotizacionPedidoLocal.aggregate({ where: { anio }, _max: { numero: true } });
+        const cot = await tx.cotizacionPedidoLocal.create({
+          data: {
+            anio,
+            numero: (max._max.numero ?? 0) + 1,
+            proveedorId: dto.proveedorId,
+            creadoPorId: actor.id,
+            nota: dto.nota?.trim() || null,
+            lineas: { create: filas.map((f, i) => ({ orden: i + 1, pedidoLineaId: f.linea.id, descripcion: f.linea.descripcion, unidad: f.linea.unidad, cantidad: new Prisma.Decimal(f.libre) })) },
+          },
+          include: incluirCotizacion,
+        });
+        // Lo que no tenía proveedor queda a nombre de este (se ve como «Comprar a»)
+        await tx.pedidoLocalLinea.updateMany({ where: { id: { in: filas.map((f) => f.linea.id) }, proveedorId: null }, data: { proveedorId: dto.proveedorId } });
+        return cot;
+      });
+      return presentarCotizacion(creada);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && intento < 5) continue;
+      throw error;
+    }
+  }
+  throw new HttpError("No se pudo numerar la cotización, intenta de nuevo", 409);
+}
+
+export async function listarCotizaciones(q: { proveedorId?: number | undefined }) {
+  const lista = await prisma.cotizacionPedidoLocal.findMany({
+    where: q.proveedorId ? { proveedorId: q.proveedorId } : {},
+    include: incluirCotizacion,
+    orderBy: [{ anio: "desc" }, { numero: "desc" }],
+    take: 100,
+  });
+  return lista.map(presentarCotizacion);
+}
+
+export async function obtenerCotizacion(id: string) {
+  const c = await prisma.cotizacionPedidoLocal.findUnique({ where: { id }, include: incluirCotizacion });
+  if (!c) throw new HttpError("Cotización no encontrada", 404);
+  return presentarCotizacion(c);
+}
+
+export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, porComprar, buscarProveedores, crearProveedor, crearCotizacion, listarCotizaciones, obtenerCotizacion };

@@ -16,6 +16,8 @@ export const asignacionPedidoSchema = z
     pedidoLineaId: z.string().min(1),
     cantidad: z.number().positive("La cantidad debe ser mayor a cero").multipleOf(0.01, "La cantidad admite hasta 2 decimales"),
     montoBs: z.number().min(0, "El monto no puede ser negativo").multipleOf(0.01, "El monto admite hasta 2 decimales"),
+    // «Es todo lo que había»: lo que falta de esta línea ya no se comprará
+    cerrarFaltante: z.boolean().optional(),
   })
   .strict();
 

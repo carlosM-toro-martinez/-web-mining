@@ -4,6 +4,8 @@
 // cada documento (factura o cotización) y cuánto cuesta. Una línea se puede
 // partir entre varias solicitudes; nunca se compra más de lo aprobado. Las
 // asignaciones de solicitudes anuladas no cuentan.
+import { notificar } from "../notificaciones/notificaciones.service.js";
+import { prisma } from "../../config/prisma.js";
 import { Prisma } from "@prisma/client";
 import { HttpError } from "../../errors/http.error.js";
 
@@ -96,4 +98,45 @@ export function descripcionDocumento(nombres: string[]) {
 // Nº de ítem de un documento: sigue la numeración de la solicitud (1-9, 10-12, 13…)
 export function referenciaDocumento(desde: number, cantidadLineas: number) {
   return cantidadLineas <= 1 ? String(desde) : `${desde}-${desde + cantidadLineas - 1}`;
+}
+
+// «Es todo lo que había»: si se compró menos de lo aprobado y el proveedor no tiene más,
+// lo aprobado se deja en lo comprado y se le avisa a quien pidió.
+export async function cerrarFaltantes(lineaIds: string[], userId: number) {
+  const ids = [...new Set(lineaIds)];
+  if (ids.length === 0) return;
+  try {
+    const avisos = new Map<string, { numero: number; userId: number; cosas: string[] }>();
+    await prisma.$transaction(async (tx) => {
+      for (const id of ids) {
+        await tx.$queryRaw`SELECT id FROM "PedidoLocalLinea" WHERE id = ${id} FOR UPDATE`;
+        const l = await tx.pedidoLocalLinea.findUnique({
+          where: { id },
+          include: { pedido: { select: { id: true, numero: true, solicitanteId: true } }, asignaciones: { where: asignacionVigente, select: { cantidad: true } } },
+        });
+        if (!l || l.estado !== "APROBADA") continue;
+        const aprobada = Number(l.cantidadAprobada ?? 0);
+        const comprado = Math.round(l.asignaciones.reduce((a, x) => a + Number(x.cantidad), 0) * 100) / 100;
+        if (comprado <= 0 || comprado >= aprobada - 0.0001) continue;
+        await tx.pedidoLocalLinea.update({
+          where: { id },
+          data: { cantidadAprobada: new Prisma.Decimal(comprado), motivo: `El proveedor no tenía más: se compra ${comprado} de ${aprobada}`, revisadoPorId: userId, revisadoAt: new Date() },
+        });
+        const previo = avisos.get(l.pedido.id) ?? { numero: l.pedido.numero, userId: l.pedido.solicitanteId, cosas: [] };
+        previo.cosas.push(`"${l.descripcion}": solo se compra ${comprado} de ${aprobada} ${l.unidad}`);
+        avisos.set(l.pedido.id, previo);
+      }
+    });
+    await notificar(
+      [...avisos.entries()].map(([pedidoId, a]) => ({
+        userId: a.userId,
+        tipo: "PEDIDO_LOCAL_CERRADO",
+        titulo: `Pedido ${numeroPedido(a.numero)}: llegará incompleto`,
+        mensaje: a.cosas.join(" · "),
+        enlace: `/pedidos-locales/${pedidoId}`,
+      })),
+    );
+  } catch (error) {
+    console.error("No se pudo cerrar lo que faltaba", error);
+  }
 }
