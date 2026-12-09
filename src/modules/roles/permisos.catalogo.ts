@@ -361,6 +361,26 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
     ],
   },
   {
+    clave: "pedidosLocales",
+    nombre: "Pedidos locales",
+    // Los jefes de área hacen pedidos para su área por ser jefes (Tareas → Áreas),
+    // sin necesitar estos permisos.
+    recursos: [
+      {
+        clave: "pedidosLocales.pedidos",
+        nombre: "Pedidos",
+        descripcion: "Ver = ver los pedidos de todas las áreas. Crear = hacer pedidos para su propia área aunque no sea jefe.",
+        acciones: [VER, CREAR],
+      },
+      {
+        clave: "pedidosLocales.aprobacion",
+        nombre: "Aprobación",
+        descripcion: "Aprobar o rechazar cada línea y cerrar lo que no se comprará. Quien aprueba puede pedir para cualquier área y su pedido queda aprobado.",
+        acciones: [{ clave: "aprobar", nombre: "Aprobar" }],
+      },
+    ],
+  },
+  {
     clave: "sistema",
     nombre: "Sistema",
     recursos: [

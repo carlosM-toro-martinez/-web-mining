@@ -7,7 +7,7 @@ import { requireAlgunPermiso, requirePermiso } from "../../middleware/permiso.mi
 import { HttpError } from "../../errors/http.error.js";
 import { ROL_SUPERADMIN } from "../roles/permisos.catalogo.js";
 import { obtenerPermisosUsuario, tienePermiso } from "../roles/permisos.service.js";
-import { listaQuerySchema, recepcionSolicitudSchema } from "./almacenSolicitud.schema.js";
+import { listaQuerySchema, recepcionPedidosSchema, recepcionSolicitudSchema, recogidoSchema } from "./almacenSolicitud.schema.js";
 import { almacenSolicitudService } from "./almacenSolicitud.service.js";
 
 function responder<T>(res: Response, accion: () => Promise<T>) {
@@ -47,6 +47,24 @@ router.post("/:id/ya-cargado", requirePermiso("inventario.recepcion", "recibir")
     const { nota } = z.object({ nota: z.string().trim().max(500).optional() }).strict().parse(req.body ?? {});
     return almacenSolicitudService.marcarYaCargado(String(req.params.id), nota || null, req.user!.id);
   });
+});
+
+// Solicitudes armadas con pedidos locales: llegada por línea de pedido
+router.post("/:id/llegadas-pedidos", requirePermiso("inventario.recepcion", "recibir"), (req: AuthRequest, res) => {
+  void responder(res, async () => {
+    const puedeIngresarStock =
+      req.user!.role === ROL_SUPERADMIN ||
+      tienePermiso(await obtenerPermisosUsuario(req.user!.id), "inventario.recepcion", "recibir_solicitudes");
+    return almacenSolicitudService.recibirPedidos(String(req.params.id), recepcionPedidosSchema.parse(req.body), req.user!.id, puedeIngresarStock);
+  });
+});
+
+// Quien recibió marca que el área ya se lo llevó (o lo corrige)
+router.post("/recogidos/:lineaId", requirePermiso("inventario.recepcion", "recibir"), (req: AuthRequest, res) => {
+  void responder(res, async () => almacenSolicitudService.marcarRecogido(String(req.params.lineaId), recogidoSchema.parse(req.body ?? {}).nota || null, req.user!.id));
+});
+router.delete("/recogidos/:lineaId", requirePermiso("inventario.recepcion", "recibir"), (req: AuthRequest, res) => {
+  void responder(res, async () => almacenSolicitudService.deshacerRecogido(String(req.params.lineaId), req.user!.id));
 });
 
 router.delete("/recepciones/:recepcionId", requirePermiso("inventario.recepcion", "anular"), (req: AuthRequest, res) => {

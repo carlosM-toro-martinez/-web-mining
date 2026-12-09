@@ -10,9 +10,22 @@ export const TIPOS_DOCUMENTO = ["FACTURA", "RECIBO", "SIN_DOCUMENTO"] as const;
 
 const textoOpcional = z.string().trim().max(2000).optional().nullable();
 
+// Parte de una línea de pedido local que se paga con este documento
+export const asignacionPedidoSchema = z
+  .object({
+    pedidoLineaId: z.string().min(1),
+    cantidad: z.number().positive("La cantidad debe ser mayor a cero").multipleOf(0.01, "La cantidad admite hasta 2 decimales"),
+    montoBs: z.number().min(0, "El monto no puede ser negativo").multipleOf(0.01, "El monto admite hasta 2 decimales"),
+  })
+  .strict();
+
 export const itemSolicitudSchema = z.object({
   referencia: z.string().trim().max(40).optional().nullable(),
-  descripcion: z.string().trim().min(1, "Cada ítem necesita su descripción").max(2000),
+  // Con pedidos, la descripción, el Nº de ítem y el total se arman solos
+  descripcion: z.string().trim().max(2000).default(""),
+  // Nº de factura o cotización (columna FACTURA del formulario)
+  documento: z.string().trim().max(60).optional().nullable(),
+  pedidos: z.array(asignacionPedidoSchema).max(200).optional(),
   cantidad: z.number().positive("La cantidad debe ser mayor a cero").default(1),
   precioUnit: z.number().min(0, "El precio no puede ser negativo"),
   descuento: z.number().min(0, "El descuento no puede ser negativo").default(0),

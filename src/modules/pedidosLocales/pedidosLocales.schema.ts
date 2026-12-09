@@ -1,0 +1,73 @@
+import { z } from "zod";
+
+const cantidad = z
+  .number({ message: "Cantidad inválida" })
+  .positive("La cantidad debe ser mayor a cero")
+  .max(9_999_999, "Cantidad demasiado grande")
+  .multipleOf(0.01, "La cantidad admite hasta 2 decimales");
+
+const lineaSchema = z
+  .object({
+    productoId: z.number().int().positive().optional().nullable(),
+    descripcion: z.string().trim().max(300, "Descripción demasiado larga").default(""),
+    unidad: z.string().trim().min(1, "Falta la unidad").max(30, "Unidad demasiado larga"),
+    cantidad,
+  })
+  .strict();
+
+const lineasSchema = z.array(lineaSchema).min(1, "Agrega al menos una cosa al pedido").max(60, "Máximo 60 líneas por pedido");
+
+export const crearPedidoSchema = z
+  .object({
+    // Generado en el teléfono: si llega dos veces, no se crea otro pedido
+    clienteId: z.string().min(8).max(80),
+    areaId: z.number().int().positive(),
+    // Fecha y hora en que se hizo en el teléfono
+    creadoEn: z.string().datetime({ offset: true, message: "Fecha y hora inválidas" }),
+    nota: z.string().trim().max(500).optional().nullable(),
+    lineas: lineasSchema,
+  })
+  .strict();
+
+export const editarPedidoSchema = z
+  .object({
+    areaId: z.number().int().positive(),
+    nota: z.string().trim().max(500).optional().nullable(),
+    lineas: lineasSchema,
+  })
+  .strict();
+
+export const revisionSchema = z
+  .object({
+    lineas: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1),
+            accion: z.enum(["APROBAR", "RECHAZAR"]),
+            // Cantidad aprobada (si no viene, se aprueba lo pedido)
+            cantidad: cantidad.optional(),
+            motivo: z.string().trim().max(300).optional().nullable(),
+          })
+          .strict(),
+      )
+      .min(1, "No hay nada que revisar"),
+  })
+  .strict();
+
+export const cerrarLineaSchema = z
+  .object({ motivo: z.string().trim().min(3, "Escribe por qué no se comprará").max(300) })
+  .strict();
+
+export const listaQuerySchema = z.object({
+  vista: z.enum(["mios", "todos", "por_aprobar"]).default("mios"),
+  areaId: z.coerce.number().int().positive().optional(),
+  q: z.string().trim().max(100).optional(),
+  desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  hasta: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+
+export type CrearPedidoDTO = z.infer<typeof crearPedidoSchema>;
+export type EditarPedidoDTO = z.infer<typeof editarPedidoSchema>;
+export type RevisionDTO = z.infer<typeof revisionSchema>;
+export type ListaQuery = z.infer<typeof listaQuerySchema>;

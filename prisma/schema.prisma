@@ -41,6 +41,8 @@ model User {
   partesRevisados            ParteDiario[]            @relation("ParteDiarioRevisor")
   partesComentarios          ParteComentario[]        @relation("ParteComentarioAutor")
   notificaciones             Notificacion[]           @relation("NotificacionDestino")
+  pedidosLocales             PedidoLocal[]            @relation("PedidoLocalSolicitante")
+  pedidosLocalesRevisados    PedidoLocalLinea[]       @relation("PedidoLocalRevisor")
   anulacionesCompra          AnulacionCompra[]
   anulacionesFormulario101   AnulacionFormulario101[]
   anulacionesGastoCaja       AnulacionGastoCaja[]
@@ -144,6 +146,7 @@ model Producto {
   movimientos              Movimiento[]
   pedidoItems              PedidoItem[]
   recepcionSolicitudLineas RecepcionSolicitudLinea[]
+  pedidoLocalLineas        PedidoLocalLinea[]
   categoria                CategoriaInventario       @relation(fields: [categoriaId], references: [id])
   cuenta                   CuentaContable?           @relation(fields: [cuentaId], references: [id])
   saldosMensuales          SaldoMensual[]
@@ -1691,17 +1694,20 @@ model SolicitudPago {
 }
 
 model SolicitudPagoItem {
-  id          String                    @id @default(uuid())
-  solicitudId String
-  orden       Int
-  referencia  String?
-  descripcion String
-  cantidad    Decimal                   @default(1) @db.Decimal(12, 2)
-  precioUnit  Decimal                   @db.Decimal(14, 2)
-  descuento   Decimal                   @default(0) @db.Decimal(14, 2)
-  total       Decimal                   @db.Decimal(14, 2)
-  solicitud   SolicitudPago             @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
-  recepciones RecepcionSolicitudLinea[]
+  id           String                    @id @default(uuid())
+  solicitudId  String
+  orden        Int
+  referencia   String?
+  descripcion  String
+  cantidad     Decimal                   @default(1) @db.Decimal(12, 2)
+  precioUnit   Decimal                   @db.Decimal(14, 2)
+  descuento    Decimal                   @default(0) @db.Decimal(14, 2)
+  total        Decimal                   @db.Decimal(14, 2)
+  solicitud    SolicitudPago             @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+  recepciones  RecepcionSolicitudLinea[]
+  // Nº de factura o cotización cuando la línea resume un documento armado con pedidos locales
+  documento    String?
+  asignaciones SolicitudPagoAsignacion[]
 
   @@index([solicitudId])
 }
@@ -1799,16 +1805,17 @@ model FacturaCorreoSync {
 // tiene un jefe que asigna tareas a los miembros de su área. ADMIN y quienes
 // tengan el permiso tareas.global ven y asignan en todas las áreas.
 model AreaTrabajo {
-  id        Int      @id @default(autoincrement())
-  nombre    String   @unique
-  jefeId    Int?
-  orden     Int      @default(0)
-  activo    Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  jefe      User?    @relation("AreaJefe", fields: [jefeId], references: [id], onDelete: SetNull)
-  miembros  User[]   @relation("AreaMiembros")
-  tareas    Tarea[]
+  id             Int           @id @default(autoincrement())
+  nombre         String        @unique
+  jefeId         Int?
+  orden          Int           @default(0)
+  activo         Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  jefe           User?         @relation("AreaJefe", fields: [jefeId], references: [id], onDelete: SetNull)
+  miembros       User[]        @relation("AreaMiembros")
+  tareas         Tarea[]
+  pedidosLocales PedidoLocal[]
 }
 
 enum EstadoTarea {
@@ -1945,20 +1952,20 @@ model TareaReporte {
 // Una llegada a almacén de lo pedido en una solicitud de pago. Para Marte genera
 // su compra (y entra a stock); para EMUSA solo queda registrada, sin tocar stock.
 model RecepcionSolicitud {
-  id          String                    @id @default(uuid())
+  id           String                    @id @default(uuid())
   // Identificador que manda la pantalla: un reintento no registra dos veces
-  clienteId   String                    @unique
-  solicitudId String
-  compraId    String?                   @unique
-  fechaLlegada DateTime                 @default(now()) @db.Date
+  clienteId    String                    @unique
+  solicitudId  String
+  compraId     String?                   @unique
+  fechaLlegada DateTime                  @default(now()) @db.Date
   // true = ya se había cargado en almacén por otra vía: cierra la solicitud sin sumar stock
-  yaCargado   Boolean                   @default(false)
-  usuarioId   Int
-  nota        String?
-  createdAt   DateTime                  @default(now())
-  solicitud   SolicitudPago             @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
-  compra      Compra?                   @relation(fields: [compraId], references: [id])
-  lineas      RecepcionSolicitudLinea[]
+  yaCargado    Boolean                   @default(false)
+  usuarioId    Int
+  nota         String?
+  createdAt    DateTime                  @default(now())
+  solicitud    SolicitudPago             @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+  compra       Compra?                   @relation(fields: [compraId], references: [id])
+  lineas       RecepcionSolicitudLinea[]
 
   @@index([solicitudId])
 }
@@ -1980,6 +1987,93 @@ model RecepcionSolicitudLinea {
   solicitudItem   SolicitudPagoItem  @relation(fields: [solicitudItemId], references: [id], onDelete: Cascade)
   producto        Producto?          @relation(fields: [productoId], references: [id])
 
+  // Línea de pedido local que llegó (solicitudes armadas con pedidos locales)
+  asignacionId  String?
+  asignacion    SolicitudPagoAsignacion? @relation(fields: [asignacionId], references: [id], onDelete: Cascade)
+  // Quien recibió marca cuándo lo recogió el área que lo pidió
+  recogidoAt    DateTime?
+  recogidoPorId Int?
+  recogidoNota  String?
+
   @@index([recepcionId])
   @@index([solicitudItemId])
+  @@index([asignacionId])
+}
+
+// ── Pedidos locales ─────────────────────────────────────────────────────────
+// Lo que pide cada jefe de área (antes, la hoja rosada "PEDIDO LOCAL"). Se puede
+// hacer sin internet: el teléfono lo guarda y lo manda cuando vuelve la señal.
+// Quien aprueba revisa línea por línea. Solo Marte por ahora.
+
+enum EstadoLineaPedidoLocal {
+  PENDIENTE
+  APROBADA
+  RECHAZADA
+  // Aprobada, pero al final no se comprará (con motivo)
+  CERRADA
+}
+
+model PedidoLocal {
+  id            String             @id @default(uuid())
+  // Correlativo asignado al llegar al servidor
+  numero        Int                @unique @default(autoincrement())
+  // Identificador generado en el teléfono: un reenvío no crea otro pedido
+  clienteId     String             @unique
+  empresa       String             @default("MARTE")
+  areaId        Int
+  solicitanteId Int
+  // Fecha y hora en que se hizo en el teléfono (la que vale para revisar)
+  creadoEn      DateTime
+  // Cuándo llegó al servidor
+  recibidoEn    DateTime           @default(now())
+  nota          String?
+  canceladoAt   DateTime?
+  updatedAt     DateTime           @updatedAt
+  area          AreaTrabajo        @relation(fields: [areaId], references: [id])
+  solicitante   User               @relation("PedidoLocalSolicitante", fields: [solicitanteId], references: [id])
+  lineas        PedidoLocalLinea[]
+
+  @@index([areaId, creadoEn])
+  @@index([solicitanteId])
+}
+
+model PedidoLocalLinea {
+  id               String                    @id @default(uuid())
+  pedidoId         String
+  orden            Int
+  // Producto del catálogo si lo eligió quien pidió; si no, solo texto
+  productoId       Int?
+  descripcion      String
+  unidad           String
+  cantidad         Decimal                   @db.Decimal(12, 2)
+  estado           EstadoLineaPedidoLocal    @default(PENDIENTE)
+  cantidadAprobada Decimal?                  @db.Decimal(12, 2)
+  // Motivo del rechazo o de "no se comprará"
+  motivo           String?
+  revisadoPorId    Int?
+  revisadoAt       DateTime?
+  pedido           PedidoLocal               @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  producto         Producto?                 @relation(fields: [productoId], references: [id])
+  revisadoPor      User?                     @relation("PedidoLocalRevisor", fields: [revisadoPorId], references: [id])
+  asignaciones     SolicitudPagoAsignacion[]
+
+  @@index([pedidoId])
+  @@index([estado])
+}
+
+// Qué parte de una línea de pedido local se compra con qué documento de una
+// solicitud de pago, y cuánto cuesta. Una línea se puede partir entre varias
+// solicitudes; las de solicitudes anuladas no cuentan.
+model SolicitudPagoAsignacion {
+  id              String                    @id @default(uuid())
+  solicitudItemId String
+  pedidoLineaId   String
+  cantidad        Decimal                   @db.Decimal(12, 2)
+  montoBs         Decimal                   @db.Decimal(14, 2)
+  solicitudItem   SolicitudPagoItem         @relation(fields: [solicitudItemId], references: [id], onDelete: Cascade)
+  pedidoLinea     PedidoLocalLinea          @relation(fields: [pedidoLineaId], references: [id])
+  recepciones     RecepcionSolicitudLinea[]
+
+  @@index([solicitudItemId])
+  @@index([pedidoLineaId])
 }

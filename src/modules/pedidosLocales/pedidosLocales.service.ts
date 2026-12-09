@@ -1,0 +1,551 @@
+// Pedidos locales: lo que pide cada jefe de área.
+//
+// Quién pide: el jefe de un área (para esa área), quien tenga el permiso
+// pedidosLocales.pedidos:crear (para su propia área) y quien aprueba (para
+// cualquier área; su pedido queda aprobado directamente).
+// Quién ve: cada uno lo suyo y lo de las áreas que jefatura; quien tenga
+// pedidosLocales.pedidos:ver o aprueba, todo.
+// El teléfono puede guardar el pedido sin internet y mandarlo después: el
+// clienteId evita que un reenvío cree otro pedido.
+import { Prisma } from "@prisma/client";
+import { prisma } from "../../config/prisma.js";
+import { HttpError } from "../../errors/http.error.js";
+import { notificar } from "../notificaciones/notificaciones.service.js";
+import { ROL_SUPERADMIN } from "../roles/permisos.catalogo.js";
+import { obtenerPermisosUsuario, tienePermiso } from "../roles/permisos.service.js";
+import type { CrearPedidoDTO, EditarPedidoDTO, ListaQuery, RevisionDTO } from "./pedidosLocales.schema.js";
+import { asignacionVigente } from "./pedidosLocales.compras.js";
+
+const PERMISO_VER: [string, string] = ["pedidosLocales.pedidos", "ver"];
+const PERMISO_CREAR: [string, string] = ["pedidosLocales.pedidos", "crear"];
+const PERMISO_APROBAR: [string, string] = ["pedidosLocales.aprobacion", "aprobar"];
+
+// Hora de Bolivia (UTC-4, sin horario de verano)
+const OFFSET_BOLIVIA_MS = 4 * 60 * 60 * 1000;
+
+export interface Actor {
+  id: number;
+  role: string;
+}
+
+export interface ContextoPedidos {
+  usuario: { id: number; nombre: string };
+  // Áreas para las que puede pedir
+  areas: { id: number; nombre: string }[];
+  puedeAprobar: boolean;
+  puedeVerTodo: boolean;
+  puedeUsar: boolean;
+}
+
+async function contextoInterno(actor: Actor) {
+  const [usuario, permisos, jefaturas] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: actor.id },
+      select: { id: true, nombre: true, activo: true, areaTrabajo: { select: { id: true, nombre: true, activo: true } } },
+    }),
+    obtenerPermisosUsuario(actor.id),
+    prisma.areaTrabajo.findMany({ where: { jefeId: actor.id, activo: true }, select: { id: true, nombre: true }, orderBy: { orden: "asc" } }),
+  ]);
+  if (!usuario || !usuario.activo) throw new HttpError("Usuario inactivo", 403);
+
+  const esAdmin = actor.role === ROL_SUPERADMIN;
+  const puedeAprobar = esAdmin || tienePermiso(permisos, ...PERMISO_APROBAR);
+  const puedeVerTodo = puedeAprobar || tienePermiso(permisos, ...PERMISO_VER);
+  const puedeCrearPropia = tienePermiso(permisos, ...PERMISO_CREAR);
+
+  let areas: { id: number; nombre: string }[];
+  if (puedeAprobar) {
+    areas = await prisma.areaTrabajo.findMany({ where: { activo: true }, select: { id: true, nombre: true }, orderBy: { orden: "asc" } });
+  } else {
+    const mapa = new Map(jefaturas.map((a) => [a.id, a]));
+    if (puedeCrearPropia && usuario.areaTrabajo?.activo) mapa.set(usuario.areaTrabajo.id, { id: usuario.areaTrabajo.id, nombre: usuario.areaTrabajo.nombre });
+    areas = [...mapa.values()];
+  }
+
+  return {
+    usuario: { id: usuario.id, nombre: usuario.nombre },
+    areas,
+    jefaturas: jefaturas.map((a) => a.id),
+    puedeAprobar,
+    puedeVerTodo,
+    puedeUsar: areas.length > 0 || puedeVerTodo,
+  };
+}
+
+export async function contexto(actor: Actor): Promise<ContextoPedidos> {
+  const c = await contextoInterno(actor);
+  return { usuario: c.usuario, areas: c.areas, puedeAprobar: c.puedeAprobar, puedeVerTodo: c.puedeVerTodo, puedeUsar: c.puedeUsar };
+}
+
+async function exigirUso(actor: Actor) {
+  const c = await contextoInterno(actor);
+  if (!c.puedeUsar) throw new HttpError("No tienes acceso a pedidos locales", 403);
+  return c;
+}
+
+// Catálogo liviano para buscar productos en el teléfono (también sin internet)
+export async function catalogo(actor: Actor) {
+  await exigirUso(actor);
+  const productos = await prisma.producto.findMany({
+    select: { id: true, codigo: true, nombre: true, unidad: true },
+    orderBy: { nombre: "asc" },
+  });
+  return { productos, actualizado: new Date().toISOString() };
+}
+
+const incluir = {
+  area: { select: { id: true, nombre: true } },
+  solicitante: { select: { id: true, nombre: true } },
+  lineas: {
+    orderBy: { orden: "asc" },
+    include: {
+      producto: { select: { id: true, codigo: true, nombre: true, unidad: true } },
+      revisadoPor: { select: { id: true, nombre: true } },
+      asignaciones: {
+        where: asignacionVigente,
+        include: {
+          solicitudItem: { select: { documento: true, solicitud: { select: { id: true, numero: true, mes: true, anio: true, estado: true, fechaPago: true } } } },
+          recepciones: {
+            where: { recepcion: { OR: [{ compraId: null }, { compra: { estado: { not: "ANULADA" } } }] } },
+            select: { cantidad: true, recogidoAt: true, recepcion: { select: { fechaLlegada: true } } },
+          },
+        },
+      },
+    },
+  },
+} satisfies Prisma.PedidoLocalInclude;
+
+type PedidoCompleto = Prisma.PedidoLocalGetPayload<{ include: typeof incluir }>;
+type LineaCompleta = PedidoCompleto["lineas"][number];
+
+// Etapas de una línea aprobada, en el orden en que avanza
+export const ETAPAS = ["APROBADA", "EN_COMPRA", "EN_CAMINO", "EN_ALMACEN", "RECOGIDO"] as const;
+export type Etapa = (typeof ETAPAS)[number];
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+// Dónde está cada línea: se calcula con las solicitudes de pago y lo que llegó a almacén
+function seguimientoLinea(l: LineaCompleta) {
+  const aprobada = Number(l.cantidadAprobada ?? 0);
+  const enCompra = r2(l.asignaciones.reduce((a, x) => a + Number(x.cantidad), 0));
+  const pagado = r2(l.asignaciones.filter((x) => x.solicitudItem.solicitud.estado === "PAGADA").reduce((a, x) => a + Number(x.cantidad), 0));
+  const llegadas = l.asignaciones.flatMap((x) => x.recepciones);
+  const recibido = r2(llegadas.reduce((a, x) => a + Number(x.cantidad), 0));
+  const recogido = r2(llegadas.filter((x) => x.recogidoAt).reduce((a, x) => a + Number(x.cantidad), 0));
+
+  let etapa: Etapa | null = null;
+  if (l.estado === "APROBADA") {
+    if (recibido - recogido > 0.0001) etapa = "EN_ALMACEN";
+    else if (aprobada > 0 && recogido >= aprobada - 0.0001) etapa = "RECOGIDO";
+    else if (pagado - recibido > 0.0001) etapa = "EN_CAMINO";
+    else if (enCompra - recibido > 0.0001) etapa = "EN_COMPRA";
+    else etapa = "APROBADA";
+  }
+  const solicitudes = new Map<string, { id: string; numero: number; mes: number; anio: number; estado: string; documentos: string[] }>();
+  for (const x of l.asignaciones) {
+    const s = x.solicitudItem.solicitud;
+    const actual = solicitudes.get(s.id) ?? { id: s.id, numero: s.numero, mes: s.mes, anio: s.anio, estado: s.estado, documentos: [] };
+    if (x.solicitudItem.documento && !actual.documentos.includes(x.solicitudItem.documento)) actual.documentos.push(x.solicitudItem.documento);
+    solicitudes.set(s.id, actual);
+  }
+  const ultimaLlegada = llegadas.map((x) => x.recepcion.fechaLlegada.toISOString()).sort().pop() ?? null;
+  return { etapa, enCompra, pagado, recibido, recogido, porComprar: l.estado === "APROBADA" ? r2(Math.max(0, aprobada - enCompra)) : 0, solicitudes: [...solicitudes.values()], ultimaLlegada };
+}
+
+function estadoPedido(p: PedidoCompleto) {
+  if (p.canceladoAt) return "CANCELADO" as const;
+  const pendientes = p.lineas.filter((l) => l.estado === "PENDIENTE").length;
+  if (pendientes === p.lineas.length) return "ESPERANDO" as const;
+  if (pendientes > 0) return "EN_REVISION" as const;
+  const aprobadas = p.lineas.filter((l) => l.estado === "APROBADA" || l.estado === "CERRADA").length;
+  if (aprobadas === 0) return "RECHAZADO" as const;
+  return "REVISADO" as const;
+}
+
+function presentar(p: PedidoCompleto, actor: Actor) {
+  const estado = estadoPedido(p);
+  const seguimientos = new Map(p.lineas.map((l) => [l.id, seguimientoLinea(l)]));
+  // Etapa del pedido = la de la línea aprobada más atrasada (lo que falta)
+  const etapas = p.lineas
+    .filter((l) => l.estado === "APROBADA" && Number(l.cantidadAprobada ?? 0) > 0)
+    .map((l) => ETAPAS.indexOf(seguimientos.get(l.id)!.etapa!));
+  const etapa = !p.canceladoAt && etapas.length ? ETAPAS[Math.min(...etapas)]! : null;
+  const etapaMaxima = !p.canceladoAt && etapas.length ? ETAPAS[Math.max(...etapas)]! : null;
+  return {
+    id: p.id,
+    numero: p.numero,
+    clienteId: p.clienteId,
+    area: p.area,
+    solicitante: p.solicitante,
+    creadoEn: p.creadoEn.toISOString(),
+    recibidoEn: p.recibidoEn.toISOString(),
+    nota: p.nota,
+    estado,
+    // Solo quien lo hizo lo corrige o lo cancela, y solo mientras nadie lo revisó
+    editable: estado === "ESPERANDO" && p.solicitanteId === actor.id,
+    etapa,
+    etapaMaxima,
+    // Cosas listas para recoger en almacén
+    paraRecoger: p.lineas.filter((l) => seguimientos.get(l.id)!.etapa === "EN_ALMACEN").length,
+    lineas: p.lineas.map((l) => ({
+      id: l.id,
+      orden: l.orden,
+      producto: l.producto,
+      descripcion: l.descripcion,
+      unidad: l.unidad,
+      cantidad: Number(l.cantidad),
+      estado: l.estado,
+      cantidadAprobada: l.cantidadAprobada == null ? null : Number(l.cantidadAprobada),
+      motivo: l.motivo,
+      revisadoPor: l.revisadoPor,
+      revisadoAt: l.revisadoAt?.toISOString() ?? null,
+      seguimiento: seguimientos.get(l.id)!,
+    })),
+  };
+}
+
+
+export type PedidoPresentado = ReturnType<typeof presentar>;
+
+// Pedidos que el actor puede ver
+function filtroVisibles(c: Awaited<ReturnType<typeof contextoInterno>>): Prisma.PedidoLocalWhereInput {
+  if (c.puedeVerTodo) return {};
+  return { OR: [{ solicitanteId: c.usuario.id }, { areaId: { in: c.jefaturas } }] };
+}
+
+async function validarLineas(lineas: CrearPedidoDTO["lineas"]) {
+  const ids = [...new Set(lineas.map((l) => l.productoId).filter((id): id is number => id != null))];
+  const productos = ids.length
+    ? await prisma.producto.findMany({ where: { id: { in: ids } }, select: { id: true, nombre: true } })
+    : [];
+  const porId = new Map(productos.map((p) => [p.id, p]));
+  return lineas.map((l, i) => {
+    const producto = l.productoId != null ? porId.get(l.productoId) : undefined;
+    // Si el producto ya no existe se guarda igual como texto
+    const descripcion = (l.descripcion || producto?.nombre || "").trim();
+    if (!descripcion) throw new HttpError(`La línea ${i + 1} no dice qué se pide`);
+    return {
+      orden: i + 1,
+      productoId: producto ? producto.id : null,
+      descripcion,
+      unidad: l.unidad,
+      cantidad: new Prisma.Decimal(l.cantidad),
+    };
+  });
+}
+
+// Quiénes reciben el aviso de un pedido nuevo: ADMIN y los roles con permiso de aprobar
+async function aprobadores(excepto: number) {
+  const roles = await prisma.rolPermiso.findMany({
+    where: { recurso: PERMISO_APROBAR[0], accion: PERMISO_APROBAR[1], rol: { activo: true } },
+    select: { rol: { select: { codigo: true } } },
+  });
+  const codigos = [ROL_SUPERADMIN, ...roles.map((r) => r.rol.codigo)];
+  const usuarios = await prisma.user.findMany({ where: { activo: true, role: { in: codigos }, id: { not: excepto } }, select: { id: true } });
+  return usuarios.map((u) => u.id);
+}
+
+const numeroTexto = (n: number) => `N° ${String(n).padStart(4, "0")}`;
+
+export async function crear(actor: Actor, dto: CrearPedidoDTO) {
+  // Reenvío desde el teléfono: devolver el que ya llegó
+  const existente = await prisma.pedidoLocal.findUnique({ where: { clienteId: dto.clienteId }, include: incluir });
+  if (existente) {
+    if (existente.solicitanteId !== actor.id) throw new HttpError("Identificador de pedido repetido", 409);
+    return { pedido: presentar(existente, actor), repetido: true };
+  }
+
+  const c = await exigirUso(actor);
+  if (!c.areas.some((a) => a.id === dto.areaId)) throw new HttpError("No puedes pedir para esa área", 403);
+  const lineas = await validarLineas(dto.lineas);
+
+  // Si el reloj del teléfono está adelantado, vale la hora de llegada
+  const ahora = new Date();
+  let creadoEn = new Date(dto.creadoEn);
+  if (creadoEn.getTime() > ahora.getTime() + 10 * 60_000) creadoEn = ahora;
+
+  const aprobadoDirecto = c.puedeAprobar;
+  let pedido: PedidoCompleto;
+  try {
+    pedido = await prisma.pedidoLocal.create({
+      data: {
+        clienteId: dto.clienteId,
+        areaId: dto.areaId,
+        solicitanteId: actor.id,
+        creadoEn,
+        nota: dto.nota || null,
+        lineas: {
+          create: lineas.map((l) =>
+            aprobadoDirecto
+              ? { ...l, estado: "APROBADA" as const, cantidadAprobada: l.cantidad, revisadoPorId: actor.id, revisadoAt: ahora }
+              : l,
+          ),
+        },
+      },
+      include: incluir,
+    });
+  } catch (error) {
+    // Dos envíos simultáneos del mismo pedido: gana el primero
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const ya = await prisma.pedidoLocal.findUnique({ where: { clienteId: dto.clienteId }, include: incluir });
+      if (ya && ya.solicitanteId === actor.id) return { pedido: presentar(ya, actor), repetido: true };
+    }
+    throw error;
+  }
+
+  if (!aprobadoDirecto) {
+    const destinos = await aprobadores(actor.id);
+    await notificar(
+      destinos.map((userId) => ({
+        userId,
+        tipo: "PEDIDO_LOCAL_NUEVO",
+        titulo: `Pedido local ${numeroTexto(pedido.numero)} por aprobar`,
+        mensaje: `${pedido.solicitante.nombre} (${pedido.area.nombre}) pidió ${pedido.lineas.length} ${pedido.lineas.length === 1 ? "cosa" : "cosas"}.`,
+        enlace: `/pedidos-locales/${pedido.id}`,
+      })),
+    );
+  }
+
+  return { pedido: presentar(pedido, actor), repetido: false };
+}
+
+function rangoFechas(desde?: string, hasta?: string): Prisma.DateTimeFilter | undefined {
+  if (!desde && !hasta) return undefined;
+  const filtro: Prisma.DateTimeFilter = {};
+  // Días completos en hora de Bolivia
+  if (desde) filtro.gte = new Date(new Date(`${desde}T00:00:00Z`).getTime() + OFFSET_BOLIVIA_MS);
+  if (hasta) filtro.lt = new Date(new Date(`${hasta}T00:00:00Z`).getTime() + OFFSET_BOLIVIA_MS + 24 * 60 * 60 * 1000);
+  return filtro;
+}
+
+export async function listar(actor: Actor, q: ListaQuery) {
+  const c = await exigirUso(actor);
+  const where: Prisma.PedidoLocalWhereInput[] = [];
+
+  if (q.vista === "por_aprobar") {
+    if (!c.puedeAprobar) throw new HttpError("No puedes aprobar pedidos", 403);
+    where.push({ canceladoAt: null, lineas: { some: { estado: "PENDIENTE" } } });
+  } else if (q.vista === "todos" && c.puedeVerTodo) {
+    // todo
+  } else {
+    where.push({ OR: [{ solicitanteId: c.usuario.id }, { areaId: { in: c.jefaturas } }] });
+  }
+  if (q.areaId) where.push({ areaId: q.areaId });
+  const fechas = rangoFechas(q.desde, q.hasta);
+  if (fechas) where.push({ creadoEn: fechas });
+  if (q.q) {
+    const texto = q.q;
+    const numero = Number(texto.replace(/\D/g, ""));
+    where.push({
+      OR: [
+        { lineas: { some: { descripcion: { contains: texto, mode: "insensitive" } } } },
+        { solicitante: { nombre: { contains: texto, mode: "insensitive" } } },
+        ...(Number.isInteger(numero) && numero > 0 ? [{ numero }] : []),
+      ],
+    });
+  }
+
+  const pedidos = await prisma.pedidoLocal.findMany({
+    where: { AND: where },
+    include: incluir,
+    // Por aprobar: primero el más antiguo (se atiende en orden de llegada)
+    orderBy: q.vista === "por_aprobar" ? { creadoEn: "asc" } : { creadoEn: "desc" },
+    take: 300,
+  });
+  return pedidos.map((p) => presentar(p, actor));
+}
+
+export async function obtener(actor: Actor, id: string) {
+  const c = await exigirUso(actor);
+  const pedido = await prisma.pedidoLocal.findFirst({ where: { AND: [{ id }, filtroVisibles(c)] }, include: incluir });
+  if (!pedido) throw new HttpError("Pedido no encontrado", 404);
+  return presentar(pedido, actor);
+}
+
+// Bloquea el pedido para que una corrección y una aprobación no se crucen
+async function bloquear(tx: Prisma.TransactionClient, id: string) {
+  await tx.$queryRaw`SELECT id FROM "PedidoLocal" WHERE id = ${id} FOR UPDATE`;
+  const pedido = await tx.pedidoLocal.findUnique({ where: { id }, include: incluir });
+  if (!pedido) throw new HttpError("Pedido no encontrado", 404);
+  return pedido;
+}
+
+function exigirEditable(pedido: PedidoCompleto, actor: Actor) {
+  if (pedido.solicitanteId !== actor.id) throw new HttpError("Solo quien hizo el pedido puede cambiarlo", 403);
+  if (pedido.canceladoAt) throw new HttpError("El pedido ya está cancelado", 409);
+  if (pedido.lineas.some((l) => l.estado !== "PENDIENTE")) throw new HttpError("El pedido ya se está revisando: ya no se puede cambiar", 409);
+}
+
+export async function editar(actor: Actor, id: string, dto: EditarPedidoDTO) {
+  const c = await exigirUso(actor);
+  if (!c.areas.some((a) => a.id === dto.areaId)) throw new HttpError("No puedes pedir para esa área", 403);
+  const lineas = await validarLineas(dto.lineas);
+  const pedido = await prisma.$transaction(async (tx) => {
+    const actual = await bloquear(tx, id);
+    exigirEditable(actual, actor);
+    await tx.pedidoLocalLinea.deleteMany({ where: { pedidoId: id } });
+    return tx.pedidoLocal.update({
+      where: { id },
+      data: { areaId: dto.areaId, nota: dto.nota || null, lineas: { create: lineas } },
+      include: incluir,
+    });
+  });
+  return presentar(pedido, actor);
+}
+
+export async function cancelar(actor: Actor, id: string) {
+  await exigirUso(actor);
+  const pedido = await prisma.$transaction(async (tx) => {
+    const actual = await bloquear(tx, id);
+    exigirEditable(actual, actor);
+    return tx.pedidoLocal.update({ where: { id }, data: { canceladoAt: new Date() }, include: incluir });
+  });
+  return presentar(pedido, actor);
+}
+
+export async function revisar(actor: Actor, id: string, dto: RevisionDTO) {
+  const c = await exigirUso(actor);
+  if (!c.puedeAprobar) throw new HttpError("No puedes aprobar pedidos", 403);
+  const ahora = new Date();
+
+  const { pedido, aprobadas, rechazadas } = await prisma.$transaction(async (tx) => {
+    const actual = await bloquear(tx, id);
+    if (actual.canceladoAt) throw new HttpError("El pedido fue cancelado por quien lo hizo", 409);
+    const porId = new Map(actual.lineas.map((l) => [l.id, l]));
+    let aprobadas = 0;
+    let rechazadas = 0;
+    for (const r of dto.lineas) {
+      const linea = porId.get(r.id);
+      if (!linea) throw new HttpError("Una línea no pertenece a este pedido", 400);
+      if (linea.estado !== "PENDIENTE") throw new HttpError(`"${linea.descripcion}" ya fue revisada`, 409);
+      if (r.accion === "APROBAR") {
+        const cant = r.cantidad ?? Number(linea.cantidad);
+        if (cant > Number(linea.cantidad)) throw new HttpError(`"${linea.descripcion}": no se puede aprobar más de lo pedido`);
+        await tx.pedidoLocalLinea.update({
+          where: { id: linea.id },
+          data: { estado: "APROBADA", cantidadAprobada: new Prisma.Decimal(cant), motivo: r.motivo || null, revisadoPorId: actor.id, revisadoAt: ahora },
+        });
+        aprobadas++;
+      } else {
+        if (!r.motivo || r.motivo.length < 3) throw new HttpError(`"${linea.descripcion}": escribe el motivo del rechazo`);
+        await tx.pedidoLocalLinea.update({
+          where: { id: linea.id },
+          data: { estado: "RECHAZADA", cantidadAprobada: null, motivo: r.motivo, revisadoPorId: actor.id, revisadoAt: ahora },
+        });
+        rechazadas++;
+      }
+    }
+    const pedido = await tx.pedidoLocal.findUniqueOrThrow({ where: { id }, include: incluir });
+    return { pedido, aprobadas, rechazadas };
+  });
+
+  if (pedido.solicitanteId !== actor.id) {
+    const partes = [aprobadas ? `${aprobadas} aprobada${aprobadas === 1 ? "" : "s"}` : "", rechazadas ? `${rechazadas} rechazada${rechazadas === 1 ? "" : "s"}` : ""].filter(Boolean);
+    await notificar([
+      {
+        userId: pedido.solicitanteId,
+        tipo: "PEDIDO_LOCAL_REVISADO",
+        titulo: `Tu pedido ${numeroTexto(pedido.numero)} fue revisado`,
+        mensaje: `${partes.join(" y ")}.`,
+        enlace: `/pedidos-locales/${pedido.id}`,
+      },
+    ]);
+  }
+  return presentar(pedido, actor);
+}
+
+export async function cerrarLinea(actor: Actor, lineaId: string, motivo: string) {
+  const c = await exigirUso(actor);
+  if (!c.puedeAprobar) throw new HttpError("No puedes aprobar pedidos", 403);
+  motivo = motivo.trim();
+  if (motivo.length < 3) throw new HttpError("Escribe por qué no se comprará");
+  const linea = await prisma.pedidoLocalLinea.findUnique({ where: { id: lineaId }, select: { pedidoId: true } });
+  if (!linea) throw new HttpError("Línea no encontrada", 404);
+
+  const pedido = await prisma.$transaction(async (tx) => {
+    const actual = await bloquear(tx, linea.pedidoId);
+    await tx.$queryRaw`SELECT id FROM "PedidoLocalLinea" WHERE id = ${lineaId} FOR UPDATE`;
+    const l = actual.lineas.find((x) => x.id === lineaId)!;
+    if (l.estado !== "APROBADA") throw new HttpError("Solo se puede cerrar algo que estaba aprobado", 409);
+    const comprado = r2(l.asignaciones.reduce((a, x) => a + Number(x.cantidad), 0));
+    if (comprado <= 0) {
+      await tx.pedidoLocalLinea.update({
+        where: { id: lineaId },
+        data: { estado: "CERRADA", motivo, revisadoPorId: actor.id, revisadoAt: new Date() },
+      });
+    } else {
+      // Ya se compró una parte: lo que faltaba no se comprará (queda aprobado lo comprado)
+      if (comprado >= Number(l.cantidadAprobada ?? 0) - 0.0001) throw new HttpError("Ya se compró todo lo aprobado: no hay nada que cerrar", 409);
+      await tx.pedidoLocalLinea.update({
+        where: { id: lineaId },
+        data: { cantidadAprobada: new Prisma.Decimal(comprado), motivo: `Lo que faltaba no se comprará: ${motivo}`, revisadoPorId: actor.id, revisadoAt: new Date() },
+      });
+    }
+    return tx.pedidoLocal.findUniqueOrThrow({ where: { id: linea.pedidoId }, include: incluir });
+  });
+
+  if (pedido.solicitanteId !== actor.id) {
+    const l = pedido.lineas.find((x) => x.id === lineaId)!;
+    await notificar([
+      {
+        userId: pedido.solicitanteId,
+        tipo: "PEDIDO_LOCAL_CERRADO",
+        titulo: `Pedido ${numeroTexto(pedido.numero)}: algo no se comprará`,
+        mensaje: `"${l.descripcion}": ${motivo}`,
+        enlace: `/pedidos-locales/${pedido.id}`,
+      },
+    ]);
+  }
+  return presentar(pedido, actor);
+}
+
+// Líneas aprobadas que todavía falta comprar: de aquí elige quien arma la solicitud
+// de pago. Con excluirSolicitudId, lo ya puesto en esa solicitud vuelve a contar como libre.
+export async function porComprar(q: { q?: string | undefined; excluirSolicitudId?: string | undefined }) {
+  const texto = q.q?.trim();
+  const numero = texto ? Number(texto.replace(/\D/g, "")) : NaN;
+  const lineas = await prisma.pedidoLocalLinea.findMany({
+    where: {
+      estado: "APROBADA",
+      pedido: { canceladoAt: null, empresa: "MARTE" },
+      ...(texto
+        ? {
+            OR: [
+              { descripcion: { contains: texto, mode: "insensitive" } },
+              { pedido: { area: { nombre: { contains: texto, mode: "insensitive" } } } },
+              { pedido: { solicitante: { nombre: { contains: texto, mode: "insensitive" } } } },
+              ...(Number.isInteger(numero) && numero > 0 ? [{ pedido: { numero } }] : []),
+            ],
+          }
+        : {}),
+    },
+    include: {
+      producto: { select: { id: true, codigo: true, nombre: true, unidad: true } },
+      pedido: { select: { id: true, numero: true, creadoEn: true, area: { select: { id: true, nombre: true } }, solicitante: { select: { id: true, nombre: true } } } },
+      asignaciones: {
+        where: { ...asignacionVigente, ...(q.excluirSolicitudId ? { NOT: { solicitudItem: { solicitudId: q.excluirSolicitudId } } } : {}) },
+        select: { cantidad: true },
+      },
+    },
+    orderBy: [{ pedido: { creadoEn: "asc" } }, { orden: "asc" }],
+    take: 500,
+  });
+  return lineas
+    .map((l) => {
+      const aprobada = Number(l.cantidadAprobada ?? 0);
+      const comprado = r2(l.asignaciones.reduce((a, x) => a + Number(x.cantidad), 0));
+      return {
+        id: l.id,
+        descripcion: l.descripcion,
+        unidad: l.unidad,
+        producto: l.producto,
+        aprobada,
+        comprado,
+        libre: r2(aprobada - comprado),
+        pedido: { id: l.pedido.id, numero: l.pedido.numero, creadoEn: l.pedido.creadoEn.toISOString(), area: l.pedido.area, solicitante: l.pedido.solicitante },
+      };
+    })
+    .filter((l) => l.libre > 0);
+}
+
+export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, porComprar };

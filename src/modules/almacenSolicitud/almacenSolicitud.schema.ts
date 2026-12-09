@@ -35,3 +35,32 @@ export const recepcionSolicitudSchema = z
   .strict();
 
 export type RecepcionSolicitudDTO = z.infer<typeof recepcionSolicitudSchema>;
+
+// Llegada de lo comprado con pedidos locales: se recibe por línea de pedido
+export const recepcionPedidosSchema = z
+  .object({
+    clienteId: z.string().min(8).max(80),
+    nota: z.string().trim().max(500).optional().nullable(),
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de llegada inválida").optional(),
+    // false = solo se registra la llegada (no cambia el stock)
+    sumarStock: z.boolean().default(false),
+    tieneIva: z.boolean().default(true),
+    esGasEspecial: z.boolean().default(false),
+    lineas: z
+      .array(
+        z
+          .object({
+            asignacionId: z.string().min(1),
+            cantidad: z.number().positive("La cantidad debe ser mayor a cero").multipleOf(0.01, "La cantidad admite hasta 2 decimales"),
+            // Producto real del almacén (lo elige quien recibe)
+            productoId: z.number().int().positive().optional().nullable(),
+          })
+          .strict(),
+      )
+      .min(1, "No hay nada que recibir"),
+  })
+  .strict();
+
+export const recogidoSchema = z.object({ nota: z.string().trim().max(300).optional().nullable() }).strict();
+
+export type RecepcionPedidosDTO = z.infer<typeof recepcionPedidosSchema>;

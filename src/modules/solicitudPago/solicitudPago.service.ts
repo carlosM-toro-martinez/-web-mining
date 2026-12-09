@@ -3,6 +3,8 @@ import { prisma } from "../../config/prisma.js";
 import { logger } from "../../config/logger.js";
 import { HttpError } from "../../errors/http.error.js";
 import { tieneRecepciones } from "../almacenSolicitud/almacenSolicitud.service.js";
+import { notificar } from "../notificaciones/notificaciones.service.js";
+import { descripcionDocumento, referenciaDocumento, validarAsignaciones } from "../pedidosLocales/pedidosLocales.compras.js";
 import { EMPRESA_SOLICITUDES, TIPOS_FIRMA } from "./solicitudPago.schema.js";
 import type {
   AnularSolicitudDTO,
@@ -74,7 +76,25 @@ async function guardarFirmantes(empresa: string, data: { solicitadoPor: string; 
 }
 
 const incluir = {
-  items: { orderBy: { orden: "asc" } },
+  items: {
+    orderBy: { orden: "asc" },
+    include: {
+      asignaciones: {
+        orderBy: [{ pedidoLinea: { pedido: { numero: "asc" } } }, { pedidoLinea: { orden: "asc" } }],
+        include: {
+          pedidoLinea: {
+            select: {
+              id: true,
+              descripcion: true,
+              unidad: true,
+              cantidadAprobada: true,
+              pedido: { select: { id: true, numero: true, area: { select: { nombre: true } }, solicitante: { select: { nombre: true } } } },
+            },
+          },
+        },
+      },
+    },
+  },
   firmas: true,
   proveedor: { select: { id: true, nombre: true } },
   compra: {
@@ -113,22 +133,92 @@ function anioMes(fecha: Date) {
   return { anio: fecha.getUTCFullYear(), mes: fecha.getUTCMonth() + 1 };
 }
 
+// Un ítem con pedidos locales es un documento (factura o cotización): su total es
+// la suma de lo asignado a cada línea de pedido, y la descripción y el Nº de ítem
+// se arman solos si no se escribieron.
 function prepararItems(items: CreateSolicitudDTO["items"]) {
+  // Con pedidos, la numeración de ítems corre seguida por toda la solicitud
+  const hayPedidos = items.some((i) => (i.pedidos ?? []).length > 0);
+  let siguiente = 1;
   return items.map((item, indice) => {
+    const pedidos = item.pedidos ?? [];
+    const desde = siguiente;
+    siguiente += Math.max(1, pedidos.length);
+    if (pedidos.length > 0) {
+      const total = pedidos.reduce((suma, a) => suma.add(a.montoBs), new Prisma.Decimal(0)).toDecimalPlaces(2);
+      return {
+        orden: indice + 1,
+        referencia: item.referencia?.trim() || referenciaDocumento(desde, pedidos.length),
+        descripcion: item.descripcion,
+        documento: item.documento?.trim() || null,
+        cantidad: 1,
+        precioUnit: total,
+        descuento: 0,
+        total,
+        pedidos,
+      };
+    }
+    if (!item.descripcion) throw new HttpError(`El ítem ${indice + 1} necesita su descripción`, 400);
     const total = new Prisma.Decimal(item.cantidad).mul(item.precioUnit).sub(item.descuento).toDecimalPlaces(2);
     if (total.isNegative()) {
       throw new HttpError(`El descuento del ítem ${indice + 1} supera su valor`, 400);
     }
     return {
       orden: indice + 1,
-      referencia: item.referencia?.trim() || null,
+      referencia: item.referencia?.trim() || (hayPedidos ? String(desde) : null),
       descripcion: item.descripcion,
+      documento: item.documento?.trim() || null,
       cantidad: item.cantidad,
       precioUnit: item.precioUnit,
       descuento: item.descuento,
       total,
+      pedidos,
     };
   });
+}
+
+type ItemPreparado = ReturnType<typeof prepararItems>[number];
+
+// Valida las líneas de pedido (dentro de la transacción) y arma lo que se guarda
+async function itemsParaGuardar(tx: Prisma.TransactionClient, items: ItemPreparado[], empresa: string, solicitudId: string | null) {
+  const lineas = await validarAsignaciones(tx, { empresa, solicitudIdExcluir: solicitudId }, items);
+  return items.map(({ pedidos, ...item }) => ({
+    ...item,
+    descripcion: item.descripcion || descripcionDocumento(pedidos.map((a) => lineas.get(a.pedidoLineaId)?.descripcion ?? "")),
+    ...(pedidos.length
+      ? { asignaciones: { create: pedidos.map((a) => ({ pedidoLineaId: a.pedidoLineaId, cantidad: a.cantidad, montoBs: a.montoBs })) } }
+      : {}),
+  }));
+}
+
+const conPedidos = (items: ItemPreparado[]) => items.some((i) => i.pedidos.length > 0);
+
+// Avisa a quienes pidieron cuando lo suyo entra en una solicitud o se paga
+async function avisarPedidos(solicitudId: string, tipo: "EN_COMPRA" | "PAGADA") {
+  try {
+    const asignaciones = await prisma.solicitudPagoAsignacion.findMany({
+      where: { solicitudItem: { solicitudId } },
+      select: { pedidoLinea: { select: { descripcion: true, pedido: { select: { id: true, numero: true, solicitanteId: true } } } } },
+    });
+    const porPedido = new Map<string, { numero: number; userId: number; cosas: string[] }>();
+    for (const a of asignaciones) {
+      const p = a.pedidoLinea.pedido;
+      const actual = porPedido.get(p.id) ?? { numero: p.numero, userId: p.solicitanteId, cosas: [] };
+      actual.cosas.push(a.pedidoLinea.descripcion);
+      porPedido.set(p.id, actual);
+    }
+    await notificar(
+      [...porPedido.entries()].map(([id, p]) => ({
+        userId: p.userId,
+        tipo: tipo === "EN_COMPRA" ? "PEDIDO_LOCAL_EN_COMPRA" : "PEDIDO_LOCAL_EN_CAMINO",
+        titulo: `Pedido N° ${String(p.numero).padStart(4, "0")}: ${tipo === "EN_COMPRA" ? "ya se está comprando" : "ya se pagó, está en camino"}`,
+        mensaje: p.cosas.slice(0, 5).join(", ") + (p.cosas.length > 5 ? ` y ${p.cosas.length - 5} más` : ""),
+        enlace: `/pedidos-locales/${id}`,
+      })),
+    );
+  } catch (error) {
+    logger.warn({ error, solicitudId }, "No se pudo avisar a los pedidos locales");
+  }
 }
 
 const sumar = (items: Array<{ total: Prisma.Decimal }>) =>
@@ -198,6 +288,8 @@ export const solicitudPagoService = {
     const total = sumar(items);
     const { anio, mes } = anioMes(data.fecha);
     const empresa = data.empresa ?? EMPRESA_SOLICITUDES;
+    // Lo comprado con pedidos locales siempre lo recibe almacén
+    const paraAlmacen = conPedidos(items) || (data.paraAlmacen ?? false);
 
     const usuario = await prisma.user.findUnique({ where: { id: userId }, select: { nombre: true } });
     const defaults = await this.getDefaults(anio, mes, empresa);
@@ -252,8 +344,8 @@ export const solicitudPagoService = {
               estadoEntrega: data.estadoEntrega ?? "PENDIENTE",
               notaEntrega: data.notaEntrega || null,
               creadoPorId: userId,
-              paraAlmacen: data.paraAlmacen ?? false,
-              items: { create: items },
+              paraAlmacen,
+              items: { create: await itemsParaGuardar(tx, items, empresa, null) },
               firmas: { create: firmas },
             },
             include: incluir,
@@ -264,6 +356,7 @@ export const solicitudPagoService = {
         await recordarNit(userId, data.proveedorId, data.beneficiarioNit);
         await guardarFirmantes(empresa, data);
         logger.info({ userId, solicitudId: creada.id, action: "CREATE_SOLICITUD_PAGO" }, "Solicitud de pago creada");
+        if (conPedidos(items)) await avisarPedidos(creada.id, "EN_COMPRA");
         return conFirmasOrdenadas(creada);
       } catch (error) {
         const repetido = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
@@ -305,6 +398,7 @@ export const solicitudPagoService = {
       }
 
       await tx.solicitudPagoItem.deleteMany({ where: { solicitudId: id } });
+      const itemsGuardar = await itemsParaGuardar(tx, items, actual.empresa, id);
       const volvioABorrador = actual.estado === "SOLICITADA";
       // Si el contenido cambia, las firmas de revisión ya no corresponden: se vuelven a pedir
       await tx.solicitudPagoFirma.updateMany({
@@ -350,8 +444,8 @@ export const solicitudPagoService = {
           ...(data.estadoEntrega ? { estadoEntrega: data.estadoEntrega } : {}),
           ...(data.notaEntrega !== undefined ? { notaEntrega: data.notaEntrega || null } : {}),
           ...(volvioABorrador ? { estado: "BORRADOR" as const } : {}),
-          ...(data.paraAlmacen !== undefined ? { paraAlmacen: data.paraAlmacen } : {}),
-          items: { create: items },
+          ...(conPedidos(items) ? { paraAlmacen: true } : data.paraAlmacen !== undefined ? { paraAlmacen: data.paraAlmacen } : {}),
+          items: { create: itemsGuardar },
         },
         include: incluir,
       });
@@ -361,6 +455,8 @@ export const solicitudPagoService = {
     await recordarNit(userId, data.proveedorId, data.beneficiarioNit);
     await guardarFirmantes(actual.empresa, data);
     await registrar(userId, "UPDATE_SOLICITUD_PAGO", { solicitudId: id, numero: actualizada.numero, total: Number(total) });
+    const habiaPedidos = actual.items.some((i) => i.asignaciones.length > 0);
+    if (conPedidos(items) && !habiaPedidos) await avisarPedidos(id, "EN_COMPRA");
     return conFirmasOrdenadas(actualizada);
   },
 
@@ -553,6 +649,7 @@ export const solicitudPagoService = {
       },
     });
     await registrar(userId, "PAGAR_SOLICITUD_PAGO", { solicitudId: id, numero: solicitud.numero, total: Number(solicitud.total) });
+    if (solicitud.items.some((i) => i.asignaciones.length > 0)) await avisarPedidos(id, "PAGADA");
     return conFirmasOrdenadas(await obtener(id));
   },
 

@@ -15,6 +15,7 @@ import employeeRoutes from "../modules/employee/employee.routes.js";
 import biometricRoutes from "../modules/biometric/biometric.routes.js";
 // iclock routes are mounted at root level in app.ts (ADMS protocol, not under /api)
 import pedidosRoutes from "../modules/pedidos/pedidos.routes.js";
+import pedidosLocalesRoutes from "../modules/pedidosLocales/pedidosLocales.routes.js";
 import inventarioImportRoutes from "../modules/inventarioImport/inventarioImport.routes.js";
 import bitacoraAjustesRoutes from "../modules/bitacoraAjustes/bitacoraAjustes.routes.js";
 import personalRoutes from "../modules/personal/personal.routes.js";
@@ -99,6 +100,7 @@ router.use("/backfill", backfillRoutes);
 router.use("/bitacora-ajustes", bitacoraAjustesRoutes);
 router.use("/tareas", tareasRoutes);
 router.use("/notificaciones", notificacionesRoutes);
+router.use("/pedidos-locales", pedidosLocalesRoutes);
 
 // Logística, Acopio y Liquidación Minera — Fase 1
 router.use("/municipios-origen", municipioOrigenRoutes);
