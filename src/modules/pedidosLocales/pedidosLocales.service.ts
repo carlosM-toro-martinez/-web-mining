@@ -36,6 +36,9 @@ export interface ContextoPedidos {
   puedeAprobar: boolean;
   puedeVerTodo: boolean;
   puedeCotizar: boolean;
+  // Elegir cuál cotización pasa a la solicitud de pago / borrar cotizaciones
+  puedeAprobarCotizacion: boolean;
+  puedeEliminarCotizacion: boolean;
   puedeUsar: boolean;
 }
 
@@ -63,6 +66,9 @@ async function contextoInterno(actor: Actor) {
     tienePermiso(permisos, "pagos.solicitudes", "crear") ||
     tienePermiso(permisos, "pagos.solicitudes", "editar");
 
+  const puedeAprobarCotizacion = puedeAprobar || tienePermiso(permisos, "pedidosLocales.cotizaciones", "aprobar");
+  const puedeEliminarCotizacion = puedeAprobar || tienePermiso(permisos, "pedidosLocales.cotizaciones", "eliminar");
+
   let areas: { id: number; nombre: string }[];
   if (puedeAprobar) {
     areas = await prisma.areaTrabajo.findMany({ where: { activo: true }, select: { id: true, nombre: true }, orderBy: { orden: "asc" } });
@@ -79,13 +85,15 @@ async function contextoInterno(actor: Actor) {
     puedeAprobar,
     puedeVerTodo,
     puedeCotizar,
+    puedeAprobarCotizacion,
+    puedeEliminarCotizacion,
     puedeUsar: areas.length > 0 || puedeVerTodo || puedeCotizar,
   };
 }
 
 export async function contexto(actor: Actor): Promise<ContextoPedidos> {
   const c = await contextoInterno(actor);
-  return { usuario: c.usuario, areas: c.areas, puedeAprobar: c.puedeAprobar, puedeVerTodo: c.puedeVerTodo, puedeCotizar: c.puedeCotizar, puedeUsar: c.puedeUsar };
+  return { usuario: c.usuario, areas: c.areas, puedeAprobar: c.puedeAprobar, puedeVerTodo: c.puedeVerTodo, puedeCotizar: c.puedeCotizar, puedeAprobarCotizacion: c.puedeAprobarCotizacion, puedeEliminarCotizacion: c.puedeEliminarCotizacion, puedeUsar: c.puedeUsar };
 }
 
 async function exigirUso(actor: Actor) {
@@ -621,6 +629,7 @@ export async function crearProveedor(actor: Actor, dto: { nombre: string; nit?: 
 const incluirCotizacion = {
   proveedor: { select: { id: true, nombre: true, nit: true, contacto: true, lugar: true } },
   creadoPor: { select: { id: true, nombre: true } },
+  aprobadaPor: { select: { id: true, nombre: true } },
   lineas: { orderBy: { orden: "asc" as const } },
 } satisfies Prisma.CotizacionPedidoLocalInclude;
 
@@ -633,6 +642,9 @@ function presentarCotizacion(c: Prisma.CotizacionPedidoLocalGetPayload<{ include
     nota: c.nota,
     proveedor: c.proveedor,
     creadoPor: c.creadoPor,
+    aprobada: c.aprobadaAt != null,
+    aprobadaEn: c.aprobadaAt?.toISOString() ?? null,
+    aprobadaPor: c.aprobadaPor,
     lineas: c.lineas.map((l) => ({ id: l.id, orden: l.orden, descripcion: l.descripcion, unidad: l.unidad, cantidad: Number(l.cantidad), pedidoLineaId: l.pedidoLineaId })),
   };
 }
@@ -701,4 +713,59 @@ export async function obtenerCotizacion(id: string) {
   return presentarCotizacion(c);
 }
 
-export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, porComprar, buscarProveedores, crearProveedor, crearCotizacion, listarCotizaciones, obtenerCotizacion };
+// Cuánto de las líneas de una cotización ya está en solicitudes de pago vigentes
+async function usoEnSolicitudes(pedidoLineaIds: string[]) {
+  if (pedidoLineaIds.length === 0) return 0;
+  return prisma.solicitudPagoAsignacion.count({ where: { pedidoLineaId: { in: pedidoLineaIds }, ...asignacionVigente } });
+}
+
+// Elige esta cotización entre las que se pidieron a varios proveedores: solo la aprobada pasa a la solicitud de pago
+export async function aprobarCotizacion(actor: Actor, id: string) {
+  const c = await contextoInterno(actor);
+  if (!c.puedeAprobarCotizacion) throw new HttpError("No tienes permiso para aprobar cotizaciones", 403);
+  const cot = await prisma.cotizacionPedidoLocal.findUnique({ where: { id }, include: incluirCotizacion });
+  if (!cot) throw new HttpError("Cotización no encontrada", 404);
+  if (cot.aprobadaAt) return presentarCotizacion(cot);
+  const lineaIds = cot.lineas.flatMap((l) => (l.pedidoLineaId ? [l.pedidoLineaId] : []));
+  const choque = await prisma.cotizacionPedidoLocalLinea.findFirst({
+    where: { pedidoLineaId: { in: lineaIds }, cotizacion: { aprobadaAt: { not: null }, id: { not: id } } },
+    select: { descripcion: true, cotizacion: { select: { numero: true, anio: true } } },
+  });
+  if (choque) {
+    throw new HttpError(`"${choque.descripcion}" ya está en la cotización aprobada COT-${String(choque.cotizacion.numero).padStart(4, "0")}/${choque.cotizacion.anio}. Quítale la aprobación primero.`, 409);
+  }
+  const aprobada = await prisma.$transaction(async (tx) => {
+    const r = await tx.cotizacionPedidoLocal.update({ where: { id }, data: { aprobadaAt: new Date(), aprobadaPorId: actor.id }, include: incluirCotizacion });
+    // Lo que se va a comprar queda a nombre del proveedor aprobado
+    await tx.pedidoLocalLinea.updateMany({ where: { id: { in: lineaIds } }, data: { proveedorId: cot.proveedorId } });
+    return r;
+  });
+  return presentarCotizacion(aprobada);
+}
+
+export async function quitarAprobacionCotizacion(actor: Actor, id: string) {
+  const c = await contextoInterno(actor);
+  if (!c.puedeAprobarCotizacion) throw new HttpError("No tienes permiso para aprobar cotizaciones", 403);
+  const cot = await prisma.cotizacionPedidoLocal.findUnique({ where: { id }, include: incluirCotizacion });
+  if (!cot) throw new HttpError("Cotización no encontrada", 404);
+  if (!cot.aprobadaAt) return presentarCotizacion(cot);
+  if ((await usoEnSolicitudes(cot.lineas.flatMap((l) => (l.pedidoLineaId ? [l.pedidoLineaId] : [])))) > 0) {
+    throw new HttpError("Ya se armó una solicitud de pago con esta cotización: anula primero esa solicitud", 409);
+  }
+  const r = await prisma.cotizacionPedidoLocal.update({ where: { id }, data: { aprobadaAt: null, aprobadaPorId: null }, include: incluirCotizacion });
+  return presentarCotizacion(r);
+}
+
+export async function eliminarCotizacion(actor: Actor, id: string) {
+  const c = await contextoInterno(actor);
+  if (!c.puedeEliminarCotizacion) throw new HttpError("No tienes permiso para eliminar cotizaciones", 403);
+  const cot = await prisma.cotizacionPedidoLocal.findUnique({ where: { id }, include: { lineas: { select: { pedidoLineaId: true } } } });
+  if (!cot) throw new HttpError("Cotización no encontrada", 404);
+  if (cot.aprobadaAt && (await usoEnSolicitudes(cot.lineas.flatMap((l) => (l.pedidoLineaId ? [l.pedidoLineaId] : [])))) > 0) {
+    throw new HttpError("Ya se armó una solicitud de pago con esta cotización: anula primero esa solicitud", 409);
+  }
+  await prisma.cotizacionPedidoLocal.delete({ where: { id } });
+  return { id };
+}
+
+export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, porComprar, buscarProveedores, crearProveedor, crearCotizacion, listarCotizaciones, obtenerCotizacion, aprobarCotizacion, quitarAprobacionCotizacion, eliminarCotizacion };

@@ -44,6 +44,7 @@ model User {
   pedidosLocales             PedidoLocal[]            @relation("PedidoLocalSolicitante")
   pedidosLocalesRevisados    PedidoLocalLinea[]       @relation("PedidoLocalRevisor")
   cotizacionesPedidosLocales CotizacionPedidoLocal[]  @relation("CotizacionPedidoLocalAutor")
+  cotizacionesAprobadasPedidosLocales CotizacionPedidoLocal[] @relation("CotizacionPedidoLocalAprobador")
   anulacionesCompra          AnulacionCompra[]
   anulacionesFormulario101   AnulacionFormulario101[]
   anulacionesGastoCaja       AnulacionGastoCaja[]
@@ -2096,8 +2097,12 @@ model CotizacionPedidoLocal {
   creadoPorId Int
   nota        String?
   createdAt   DateTime                     @default(now())
+  // La cotización elegida entre las que se pidieron a varios proveedores: solo esa pasa a la solicitud de pago
+  aprobadaAt    DateTime?
+  aprobadaPorId Int?
   proveedor   Proveedor                    @relation("CotizacionPedidoLocalProveedor", fields: [proveedorId], references: [id])
   creadoPor   User                         @relation("CotizacionPedidoLocalAutor", fields: [creadoPorId], references: [id])
+  aprobadaPor   User?                      @relation("CotizacionPedidoLocalAprobador", fields: [aprobadaPorId], references: [id])
   lineas      CotizacionPedidoLocalLinea[]
 
   @@unique([anio, numero])

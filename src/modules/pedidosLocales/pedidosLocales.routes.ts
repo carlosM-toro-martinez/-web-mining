@@ -67,6 +67,11 @@ router.get("/cotizaciones", paraVerCotizaciones, (req: AuthRequest, res) =>
   void responder(res, async () => ({ cotizaciones: await s.listarCotizaciones(z.object({ proveedorId: z.coerce.number().int().positive().optional() }).parse(req.query)) })),
 );
 router.get("/cotizaciones/:id", paraVerCotizaciones, (req: AuthRequest, res) => void responder(res, () => s.obtenerCotizacion(String(req.params.id))));
+const paraAprobarCotizacion = requireAlgunPermiso(["pedidosLocales.cotizaciones", "aprobar"], ["pedidosLocales.aprobacion", "aprobar"]);
+const paraEliminarCotizacion = requireAlgunPermiso(["pedidosLocales.cotizaciones", "eliminar"], ["pedidosLocales.aprobacion", "aprobar"]);
+router.post("/cotizaciones/:id/aprobar", paraAprobarCotizacion, (req: AuthRequest, res) => void responder(res, () => s.aprobarCotizacion(actor(req), String(req.params.id))));
+router.post("/cotizaciones/:id/quitar-aprobacion", paraAprobarCotizacion, (req: AuthRequest, res) => void responder(res, () => s.quitarAprobacionCotizacion(actor(req), String(req.params.id))));
+router.delete("/cotizaciones/:id", paraEliminarCotizacion, (req: AuthRequest, res) => void responder(res, () => s.eliminarCotizacion(actor(req), String(req.params.id))));
 router.post("/cotizaciones", paraCotizar, (req: AuthRequest, res) =>
   void responder(res, async () =>
     s.crearCotizacion(actor(req), z.object({ proveedorId: z.number().int().positive(), lineaIds: z.array(z.string().min(1)).min(1).max(200), nota: z.string().trim().max(500).optional().nullable() }).parse(req.body)),

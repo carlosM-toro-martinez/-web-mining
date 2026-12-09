@@ -382,8 +382,8 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
         clave: "pedidosLocales.cotizaciones",
         nombre: "Cotizaciones",
         descripcion:
-          "Armar el PDF de cotización para un proveedor con lo aprobado y crear proveedores nuevos. Ver = ver lo aprobado por comprar y las cotizaciones hechas. Quien arma solicitudes de pago (Pagos → Solicitudes de pago: Crear/Editar) y quien aprueba ya pueden cotizar sin este permiso.",
-        acciones: [VER, CREAR],
+          "Armar el PDF de cotización para un proveedor con lo aprobado y crear proveedores nuevos. Ver = ver lo aprobado por comprar y las cotizaciones hechas. Aprobar = elegir cuál de las cotizaciones a varios proveedores es la que pasa a la solicitud de pago. Eliminar = borrar una cotización. Quien arma solicitudes de pago (Pagos → Solicitudes de pago: Crear/Editar) ya puede cotizar sin este permiso; quien aprueba pedidos también puede aprobar y eliminar cotizaciones.",
+        acciones: [VER, CREAR, { clave: "aprobar", nombre: "Aprobar" }, ELIMINAR],
       },
     ],
   },
