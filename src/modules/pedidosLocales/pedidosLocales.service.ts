@@ -35,6 +35,7 @@ export interface ContextoPedidos {
   areas: { id: number; nombre: string }[];
   puedeAprobar: boolean;
   puedeVerTodo: boolean;
+  puedeCotizar: boolean;
   puedeUsar: boolean;
 }
 
@@ -53,6 +54,14 @@ async function contextoInterno(actor: Actor) {
   const puedeAprobar = esAdmin || tienePermiso(permisos, ...PERMISO_APROBAR);
   const puedeVerTodo = puedeAprobar || tienePermiso(permisos, ...PERMISO_VER);
   const puedeCrearPropia = tienePermiso(permisos, ...PERMISO_CREAR);
+  // Cotiza quien aprueba, quien tenga el permiso de Cotizaciones y quien arma solicitudes de pago
+  const puedeCotizar =
+    puedeAprobar ||
+    esAdmin ||
+    tienePermiso(permisos, "pedidosLocales.cotizaciones", "ver") ||
+    tienePermiso(permisos, "pedidosLocales.cotizaciones", "crear") ||
+    tienePermiso(permisos, "pagos.solicitudes", "crear") ||
+    tienePermiso(permisos, "pagos.solicitudes", "editar");
 
   let areas: { id: number; nombre: string }[];
   if (puedeAprobar) {
@@ -69,13 +78,14 @@ async function contextoInterno(actor: Actor) {
     jefaturas: jefaturas.map((a) => a.id),
     puedeAprobar,
     puedeVerTodo,
-    puedeUsar: areas.length > 0 || puedeVerTodo,
+    puedeCotizar,
+    puedeUsar: areas.length > 0 || puedeVerTodo || puedeCotizar,
   };
 }
 
 export async function contexto(actor: Actor): Promise<ContextoPedidos> {
   const c = await contextoInterno(actor);
-  return { usuario: c.usuario, areas: c.areas, puedeAprobar: c.puedeAprobar, puedeVerTodo: c.puedeVerTodo, puedeUsar: c.puedeUsar };
+  return { usuario: c.usuario, areas: c.areas, puedeAprobar: c.puedeAprobar, puedeVerTodo: c.puedeVerTodo, puedeCotizar: c.puedeCotizar, puedeUsar: c.puedeUsar };
 }
 
 async function exigirUso(actor: Actor) {
@@ -578,7 +588,7 @@ export async function porComprar(q: { q?: string | undefined; excluirSolicitudId
 // Proveedores para elegir al aprobar (no exige permisos de Logística: basta poder aprobar)
 export async function buscarProveedores(actor: Actor, texto: string | undefined) {
   const c = await exigirUso(actor);
-  if (!c.puedeAprobar) throw new HttpError("No puedes aprobar pedidos", 403);
+  if (!c.puedeAprobar && !c.puedeCotizar) throw new HttpError("No tienes permiso para esto", 403);
   const q = texto?.trim();
   return prisma.proveedor.findMany({
     where: q ? { OR: [{ nombre: { contains: q, mode: "insensitive" } }, { nit: { contains: q, mode: "insensitive" } }] } : {},
@@ -591,7 +601,7 @@ export async function buscarProveedores(actor: Actor, texto: string | undefined)
 // Proveedor nuevo desde la pantalla de aprobar (si ya existe uno igual, se usa ese)
 export async function crearProveedor(actor: Actor, dto: { nombre: string; nit?: string | null | undefined }) {
   const c = await exigirUso(actor);
-  if (!c.puedeAprobar) throw new HttpError("No puedes aprobar pedidos", 403);
+  if (!c.puedeAprobar && !c.puedeCotizar) throw new HttpError("No tienes permiso para esto", 403);
   const nombre = dto.nombre.trim().replace(/\s+/g, " ");
   if (nombre.length < 2) throw new HttpError("Escribe el nombre del proveedor");
   const nit = dto.nit?.trim() || null;

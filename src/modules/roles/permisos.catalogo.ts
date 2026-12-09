@@ -378,6 +378,13 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
         descripcion: "Aprobar o rechazar cada línea y cerrar lo que no se comprará. Quien aprueba puede pedir para cualquier área y su pedido queda aprobado.",
         acciones: [{ clave: "aprobar", nombre: "Aprobar" }],
       },
+      {
+        clave: "pedidosLocales.cotizaciones",
+        nombre: "Cotizaciones",
+        descripcion:
+          "Armar el PDF de cotización para un proveedor con lo aprobado y crear proveedores nuevos. Ver = ver lo aprobado por comprar y las cotizaciones hechas. Quien arma solicitudes de pago (Pagos → Solicitudes de pago: Crear/Editar) y quien aprueba ya pueden cotizar sin este permiso.",
+        acciones: [VER, CREAR],
+      },
     ],
   },
   {

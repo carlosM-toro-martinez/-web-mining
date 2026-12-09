@@ -44,7 +44,7 @@ router.get("/catalogo", (req: AuthRequest, res) => void responder(res, () => s.c
 // Para armar solicitudes de pago: lo aprobado que falta comprar
 router.get(
   "/por-comprar",
-  requireAlgunPermiso(["pagos.solicitudes", "crear"], ["pagos.solicitudes", "editar"]),
+  requireAlgunPermiso(["pagos.solicitudes", "crear"], ["pagos.solicitudes", "editar"], ["pedidosLocales.cotizaciones", "ver"], ["pedidosLocales.cotizaciones", "crear"], ["pedidosLocales.aprobacion", "aprobar"]),
   (req: AuthRequest, res) =>
     void responder(res, async () =>
       s.porComprar(z.object({ q: z.string().trim().max(100).optional(), excluirSolicitudId: z.string().max(80).optional() }).parse(req.query)),
@@ -61,11 +61,12 @@ router.post("/proveedores", (req: AuthRequest, res) =>
 );
 
 // Cotizaciones para proveedores: quien aprueba o quien arma solicitudes de pago
-const paraCotizar = requireAlgunPermiso(["pagos.solicitudes", "crear"], ["pagos.solicitudes", "editar"], ["pedidosLocales.aprobacion", "aprobar"]);
-router.get("/cotizaciones", paraCotizar, (req: AuthRequest, res) =>
+const paraVerCotizaciones = requireAlgunPermiso(["pagos.solicitudes", "crear"], ["pagos.solicitudes", "editar"], ["pedidosLocales.cotizaciones", "ver"], ["pedidosLocales.cotizaciones", "crear"], ["pedidosLocales.aprobacion", "aprobar"]);
+const paraCotizar = requireAlgunPermiso(["pagos.solicitudes", "crear"], ["pagos.solicitudes", "editar"], ["pedidosLocales.cotizaciones", "crear"], ["pedidosLocales.aprobacion", "aprobar"]);
+router.get("/cotizaciones", paraVerCotizaciones, (req: AuthRequest, res) =>
   void responder(res, async () => ({ cotizaciones: await s.listarCotizaciones(z.object({ proveedorId: z.coerce.number().int().positive().optional() }).parse(req.query)) })),
 );
-router.get("/cotizaciones/:id", paraCotizar, (req: AuthRequest, res) => void responder(res, () => s.obtenerCotizacion(String(req.params.id))));
+router.get("/cotizaciones/:id", paraVerCotizaciones, (req: AuthRequest, res) => void responder(res, () => s.obtenerCotizacion(String(req.params.id))));
 router.post("/cotizaciones", paraCotizar, (req: AuthRequest, res) =>
   void responder(res, async () =>
     s.crearCotizacion(actor(req), z.object({ proveedorId: z.number().int().positive(), lineaIds: z.array(z.string().min(1)).min(1).max(200), nota: z.string().trim().max(500).optional().nullable() }).parse(req.body)),
