@@ -75,6 +75,11 @@ router.use((req, res, next) => {
   next();
 });
 
+// Para que la app compruebe de verdad si hay internet (responde sin tocar la base)
+router.get("/health", (_req, res) => {
+  res.set("Cache-Control", "no-store").json({ ok: true });
+});
+
 router.use("/auth", authRoutes);
 router.use("/categorias-inventario", categoriaInventarioRoutes);
 router.use("/productos", productoRoutes);

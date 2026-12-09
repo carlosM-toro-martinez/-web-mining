@@ -51,6 +51,11 @@ router.get(
     ),
 );
 
+// Proveedores para elegir al aprobar
+router.get("/proveedores", (req: AuthRequest, res) =>
+  void responder(res, async () => ({ proveedores: await s.buscarProveedores(actor(req), z.object({ q: z.string().trim().max(100).optional() }).parse(req.query).q) })),
+);
+
 router.get("/", (req: AuthRequest, res) =>
   void responder(res, async () => s.listar(actor(req), listaQuerySchema.parse(req.query))),
 );

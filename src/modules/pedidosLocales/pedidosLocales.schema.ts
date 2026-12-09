@@ -48,6 +48,8 @@ export const revisionSchema = z
             // Cantidad aprobada (si no viene, se aprueba lo pedido)
             cantidad: cantidad.optional(),
             motivo: z.string().trim().max(300).optional().nullable(),
+            // A quién se comprará (solo al aprobar; opcional)
+            proveedorId: z.number().int().positive().optional().nullable(),
           })
           .strict(),
       )

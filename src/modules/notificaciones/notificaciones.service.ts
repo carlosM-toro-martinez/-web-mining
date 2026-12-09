@@ -1,4 +1,5 @@
 import { prisma } from "../../config/prisma.js";
+import { emitirAUsuarios } from "../../config/socket.js";
 
 export interface NuevaNotificacion {
   userId: number;
@@ -22,6 +23,8 @@ export async function notificar(items: NuevaNotificacion[]) {
         enlace: n.enlace ?? null,
       })),
     });
+    // La campanita y las pantallas abiertas se actualizan al instante
+    emitirAUsuarios(validos.map((n) => n.userId), "notificacion:nueva", { tipos: [...new Set(validos.map((n) => n.tipo))] });
   } catch (error) {
     console.error("No se pudo crear la notificación", error);
   }

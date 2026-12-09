@@ -101,6 +101,7 @@ const incluir = {
     include: {
       producto: { select: { id: true, codigo: true, nombre: true, unidad: true } },
       revisadoPor: { select: { id: true, nombre: true } },
+      proveedor: { select: { id: true, nombre: true } },
       asignaciones: {
         where: asignacionVigente,
         include: {
@@ -199,6 +200,7 @@ function presentar(p: PedidoCompleto, actor: Actor) {
       motivo: l.motivo,
       revisadoPor: l.revisadoPor,
       revisadoAt: l.revisadoAt?.toISOString() ?? null,
+      proveedor: l.proveedor,
       seguimiento: seguimientos.get(l.id)!,
     })),
   };
@@ -412,6 +414,11 @@ export async function revisar(actor: Actor, id: string, dto: RevisionDTO) {
     const actual = await bloquear(tx, id);
     if (actual.canceladoAt) throw new HttpError("El pedido fue cancelado por quien lo hizo", 409);
     const porId = new Map(actual.lineas.map((l) => [l.id, l]));
+    const idsProveedor = [...new Set(dto.lineas.filter((r) => r.accion === "APROBAR" && r.proveedorId).map((r) => r.proveedorId!))];
+    if (idsProveedor.length) {
+      const existen = await tx.proveedor.count({ where: { id: { in: idsProveedor } } });
+      if (existen !== idsProveedor.length) throw new HttpError("El proveedor elegido ya no existe", 400);
+    }
     let aprobadas = 0;
     let rechazadas = 0;
     for (const r of dto.lineas) {
@@ -423,7 +430,7 @@ export async function revisar(actor: Actor, id: string, dto: RevisionDTO) {
         if (cant > Number(linea.cantidad)) throw new HttpError(`"${linea.descripcion}": no se puede aprobar más de lo pedido`);
         await tx.pedidoLocalLinea.update({
           where: { id: linea.id },
-          data: { estado: "APROBADA", cantidadAprobada: new Prisma.Decimal(cant), motivo: r.motivo || null, revisadoPorId: actor.id, revisadoAt: ahora },
+          data: { estado: "APROBADA", cantidadAprobada: new Prisma.Decimal(cant), motivo: r.motivo || null, proveedorId: r.proveedorId ?? null, revisadoPorId: actor.id, revisadoAt: ahora },
         });
         aprobadas++;
       } else {
@@ -514,6 +521,7 @@ export async function porComprar(q: { q?: string | undefined; excluirSolicitudId
               { descripcion: { contains: texto, mode: "insensitive" } },
               { pedido: { area: { nombre: { contains: texto, mode: "insensitive" } } } },
               { pedido: { solicitante: { nombre: { contains: texto, mode: "insensitive" } } } },
+              { proveedor: { nombre: { contains: texto, mode: "insensitive" } } },
               ...(Number.isInteger(numero) && numero > 0 ? [{ pedido: { numero } }] : []),
             ],
           }
@@ -521,6 +529,7 @@ export async function porComprar(q: { q?: string | undefined; excluirSolicitudId
     },
     include: {
       producto: { select: { id: true, codigo: true, nombre: true, unidad: true } },
+      proveedor: { select: { id: true, nombre: true } },
       pedido: { select: { id: true, numero: true, creadoEn: true, area: { select: { id: true, nombre: true } }, solicitante: { select: { id: true, nombre: true } } } },
       asignaciones: {
         where: { ...asignacionVigente, ...(q.excluirSolicitudId ? { NOT: { solicitudItem: { solicitudId: q.excluirSolicitudId } } } : {}) },
@@ -539,6 +548,7 @@ export async function porComprar(q: { q?: string | undefined; excluirSolicitudId
         descripcion: l.descripcion,
         unidad: l.unidad,
         producto: l.producto,
+        proveedor: l.proveedor,
         aprobada,
         comprado,
         libre: r2(aprobada - comprado),
@@ -548,4 +558,17 @@ export async function porComprar(q: { q?: string | undefined; excluirSolicitudId
     .filter((l) => l.libre > 0);
 }
 
-export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, porComprar };
+// Proveedores para elegir al aprobar (no exige permisos de Logística: basta poder aprobar)
+export async function buscarProveedores(actor: Actor, texto: string | undefined) {
+  const c = await exigirUso(actor);
+  if (!c.puedeAprobar) throw new HttpError("No puedes aprobar pedidos", 403);
+  const q = texto?.trim();
+  return prisma.proveedor.findMany({
+    where: q ? { OR: [{ nombre: { contains: q, mode: "insensitive" } }, { nit: { contains: q, mode: "insensitive" } }] } : {},
+    select: { id: true, nombre: true, nit: true },
+    orderBy: { nombre: "asc" },
+    take: 30,
+  });
+}
+
+export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, porComprar, buscarProveedores };

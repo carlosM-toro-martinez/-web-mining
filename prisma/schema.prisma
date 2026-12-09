@@ -219,6 +219,7 @@ model Movimiento {
 }
 
 model Proveedor {
+  pedidosLocalesLineas PedidoLocalLinea[]   @relation("PedidoLocalLineaProveedor")
   id                   Int                  @id @default(autoincrement())
   nombre               String
   contacto             String?
@@ -2052,13 +2053,17 @@ model PedidoLocalLinea {
   motivo           String?
   revisadoPorId    Int?
   revisadoAt       DateTime?
+  // A qué proveedor se comprará (lo elige quien aprueba; opcional)
+  proveedorId      Int?
   pedido           PedidoLocal               @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  proveedor        Proveedor?                @relation("PedidoLocalLineaProveedor", fields: [proveedorId], references: [id], onDelete: SetNull)
   producto         Producto?                 @relation(fields: [productoId], references: [id])
   revisadoPor      User?                     @relation("PedidoLocalRevisor", fields: [revisadoPorId], references: [id])
   asignaciones     SolicitudPagoAsignacion[]
 
   @@index([pedidoId])
   @@index([estado])
+  @@index([proveedorId])
 }
 
 // Qué parte de una línea de pedido local se compra con qué documento de una
