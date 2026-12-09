@@ -562,6 +562,7 @@ export async function porComprar(q: { q?: string | undefined; excluirSolicitudId
         where: { ...asignacionVigente, ...(q.excluirSolicitudId ? { NOT: { solicitudItem: { solicitudId: q.excluirSolicitudId } } } : {}) },
         select: { cantidad: true },
       },
+      cotizaciones: { select: { cotizacion: { select: { numero: true, anio: true, proveedorId: true } } }, orderBy: { cotizacion: { createdAt: "asc" } } },
     },
     orderBy: [{ pedido: { creadoEn: "asc" } }, { orden: "asc" }],
     take: 500,
@@ -576,6 +577,8 @@ export async function porComprar(q: { q?: string | undefined; excluirSolicitudId
         unidad: l.unidad,
         producto: l.producto,
         proveedor: l.proveedor,
+        // Cotizaciones en las que ya se pidió esta línea (para no cotizar dos veces)
+        cotizada: l.cotizaciones.map((c) => ({ numero: c.cotizacion.numero, anio: c.cotizacion.anio, proveedorId: c.cotizacion.proveedorId })),
         aprobada,
         comprado,
         libre: r2(aprobada - comprado),
