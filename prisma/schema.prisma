@@ -14,71 +14,72 @@ model Configuracion {
 }
 
 model User {
-  id                         Int                      @id @default(autoincrement())
-  nombre                     String
-  email                      String                   @unique
-  password                   String
+  id                                  Int                      @id @default(autoincrement())
+  nombre                              String
+  email                               String                   @unique
+  password                            String
   // Código del rol (FK a Rol.codigo). Antes era el enum Role; ahora los
   // roles viven en la tabla Rol y se pueden crear/editar desde la app.
-  role                       String
-  rol                        Rol                      @relation(fields: [role], references: [codigo], onUpdate: Cascade)
-  createdAt                  DateTime                 @default(now())
-  resetToken                 String?
-  resetTokenExpiry           DateTime?
-  refreshToken               String?
-  refreshTokenExpiry         DateTime?
-  activo                     Boolean                  @default(true)
+  role                                String
+  rol                                 Rol                      @relation(fields: [role], references: [codigo], onUpdate: Cascade)
+  createdAt                           DateTime                 @default(now())
+  resetToken                          String?
+  resetTokenExpiry                    DateTime?
+  refreshToken                        String?
+  refreshTokenExpiry                  DateTime?
+  activo                              Boolean                  @default(true)
   // Parte diario: área a la que pertenece el trabajador (nullable)
-  areaTrabajoId              Int?
-  areaTrabajo                AreaTrabajo?             @relation("AreaMiembros", fields: [areaTrabajoId], references: [id], onDelete: SetNull)
+  areaTrabajoId                       Int?
+  areaTrabajo                         AreaTrabajo?             @relation("AreaMiembros", fields: [areaTrabajoId], references: [id], onDelete: SetNull)
   // Organigrama: una persona puede tener varios jefes (si no tiene ninguno elegido, reporta al jefe de su área)
-  superiores                 UsuarioSuperior[]        @relation("SuperioresDe")
-  aCargo                     UsuarioSuperior[]        @relation("ACargoDe")
-  areasQueJefatura           AreaTrabajo[]            @relation("AreaJefe")
-  tareasAsignadas            Tarea[]                  @relation("TareaAsignado")
-  tareasCreadas              Tarea[]                  @relation("TareaCreador")
-  partesDiarios              ParteDiario[]            @relation("ParteDiarioAutor")
-  partesRevisados            ParteDiario[]            @relation("ParteDiarioRevisor")
-  partesComentarios          ParteComentario[]        @relation("ParteComentarioAutor")
-  notificaciones             Notificacion[]           @relation("NotificacionDestino")
-  pedidosLocales             PedidoLocal[]            @relation("PedidoLocalSolicitante")
-  pedidosLocalesRevisados    PedidoLocalLinea[]       @relation("PedidoLocalRevisor")
-  cotizacionesPedidosLocales CotizacionPedidoLocal[]  @relation("CotizacionPedidoLocalAutor")
-  cotizacionesAprobadasPedidosLocales CotizacionPedidoLocal[] @relation("CotizacionPedidoLocalAprobador")
-  anulacionesCompra          AnulacionCompra[]
-  anulacionesFormulario101   AnulacionFormulario101[]
-  anulacionesGastoCaja       AnulacionGastoCaja[]
-  anulacionesLiquidacion     AnulacionLiquidacion[]
-  anulacionesLote            AnulacionLote[]
-  anulacionesRendicionCaja   AnulacionRendicionCaja[]
-  anulaciones                AnulacionVale[]
-  cajasChicasEncargadas      CajaChica[]
-  comprasRecibidas           Compra[]                 @relation("UsuarioRecibe")
-  comprasRegistradas         Compra[]                 @relation("UsuarioRegistro")
-  eppAsignaciones            EppAsignacion[]
-  estadosFlotaHistorico      EstadoFlotaHistorico[]
-  formulario101Emitidos      Formulario101[]
-  gastosCajaRegistrados      GastoCaja[]
-  liquidacionesRegistradas   LiquidacionPeriodo[]
-  logs                       Log[]
-  lotesRegistrados           LoteDespacho[]           @relation("UsuarioRegistroLote")
-  manifiestos                ManifiestoAmbiental[]
-  movimientosEntregados      Movimiento[]             @relation("UsuarioEntrega")
-  movimientos                Movimiento[]             @relation("UsuarioRegistro")
-  movimientosRecibidos       Movimiento[]             @relation("UsuarioRecibido")
-  movimientosBancoCaja       MovimientoBancoCaja[]
-  movimientosFondoCaja       MovimientoFondoCaja[]
-  cuadresSaldoCaja           CuadreSaldoCaja[]
-  pesajesIngenio             PesajeIngenio[]
-  registrosHidricos          RegistroHidrico[]
-  registrosResiduo           RegistroResiduo[]
-  registrosRuido             RegistroRuido[]
-  registrosSuelo             RegistroSuelo[]
-  rendicionesCajaRegistradas RendicionCaja[]
-  transbordosRegistrados     TransbordoLote[]
-  valesEntregadosPor         Vale[]                   @relation("Almacenero")
-  valesSolicitados           Vale[]                   @relation("Solicitante")
-  valesAprobados             Vale[]                   @relation("Supervisor")
+  superiores                          UsuarioSuperior[]        @relation("SuperioresDe")
+  aCargo                              UsuarioSuperior[]        @relation("ACargoDe")
+  areasQueJefatura                    AreaTrabajo[]            @relation("AreaJefe")
+  tareasAsignadas                     Tarea[]                  @relation("TareaAsignado")
+  tareasCreadas                       Tarea[]                  @relation("TareaCreador")
+  partesDiarios                       ParteDiario[]            @relation("ParteDiarioAutor")
+  partesRevisados                     ParteDiario[]            @relation("ParteDiarioRevisor")
+  partesComentarios                   ParteComentario[]        @relation("ParteComentarioAutor")
+  notificaciones                      Notificacion[]           @relation("NotificacionDestino")
+  pedidosLocales                      PedidoLocal[]            @relation("PedidoLocalSolicitante")
+  pedidosLocalesRevisados             PedidoLocalLinea[]       @relation("PedidoLocalRevisor")
+  cotizacionesPedidosLocales          CotizacionPedidoLocal[]  @relation("CotizacionPedidoLocalAutor")
+  cotizacionesAprobadasPedidosLocales CotizacionPedidoLocal[]  @relation("CotizacionPedidoLocalAprobador")
+  borradoresSolicitudPago             SolicitudPagoBorrador[]  @relation("SolicitudPagoBorradorAutor")
+  anulacionesCompra                   AnulacionCompra[]
+  anulacionesFormulario101            AnulacionFormulario101[]
+  anulacionesGastoCaja                AnulacionGastoCaja[]
+  anulacionesLiquidacion              AnulacionLiquidacion[]
+  anulacionesLote                     AnulacionLote[]
+  anulacionesRendicionCaja            AnulacionRendicionCaja[]
+  anulaciones                         AnulacionVale[]
+  cajasChicasEncargadas               CajaChica[]
+  comprasRecibidas                    Compra[]                 @relation("UsuarioRecibe")
+  comprasRegistradas                  Compra[]                 @relation("UsuarioRegistro")
+  eppAsignaciones                     EppAsignacion[]
+  estadosFlotaHistorico               EstadoFlotaHistorico[]
+  formulario101Emitidos               Formulario101[]
+  gastosCajaRegistrados               GastoCaja[]
+  liquidacionesRegistradas            LiquidacionPeriodo[]
+  logs                                Log[]
+  lotesRegistrados                    LoteDespacho[]           @relation("UsuarioRegistroLote")
+  manifiestos                         ManifiestoAmbiental[]
+  movimientosEntregados               Movimiento[]             @relation("UsuarioEntrega")
+  movimientos                         Movimiento[]             @relation("UsuarioRegistro")
+  movimientosRecibidos                Movimiento[]             @relation("UsuarioRecibido")
+  movimientosBancoCaja                MovimientoBancoCaja[]
+  movimientosFondoCaja                MovimientoFondoCaja[]
+  cuadresSaldoCaja                    CuadreSaldoCaja[]
+  pesajesIngenio                      PesajeIngenio[]
+  registrosHidricos                   RegistroHidrico[]
+  registrosResiduo                    RegistroResiduo[]
+  registrosRuido                      RegistroRuido[]
+  registrosSuelo                      RegistroSuelo[]
+  rendicionesCajaRegistradas          RendicionCaja[]
+  transbordosRegistrados              TransbordoLote[]
+  valesEntregadosPor                  Vale[]                   @relation("Almacenero")
+  valesSolicitados                    Vale[]                   @relation("Solicitante")
+  valesAprobados                      Vale[]                   @relation("Supervisor")
 }
 
 model Log {
@@ -2090,20 +2091,20 @@ model SolicitudPagoAsignacion {
 // Pedido de cotización que se le manda a un proveedor: las cosas aprobadas que
 // todavía faltan comprar, con la cantidad que se le pide. El Nº es correlativo por año.
 model CotizacionPedidoLocal {
-  id          String                       @id @default(uuid())
-  anio        Int
-  numero      Int
-  proveedorId Int
-  creadoPorId Int
-  nota        String?
-  createdAt   DateTime                     @default(now())
+  id            String                       @id @default(uuid())
+  anio          Int
+  numero        Int
+  proveedorId   Int
+  creadoPorId   Int
+  nota          String?
+  createdAt     DateTime                     @default(now())
   // La cotización elegida entre las que se pidieron a varios proveedores: solo esa pasa a la solicitud de pago
   aprobadaAt    DateTime?
   aprobadaPorId Int?
-  proveedor   Proveedor                    @relation("CotizacionPedidoLocalProveedor", fields: [proveedorId], references: [id])
-  creadoPor   User                         @relation("CotizacionPedidoLocalAutor", fields: [creadoPorId], references: [id])
-  aprobadaPor   User?                      @relation("CotizacionPedidoLocalAprobador", fields: [aprobadaPorId], references: [id])
-  lineas      CotizacionPedidoLocalLinea[]
+  proveedor     Proveedor                    @relation("CotizacionPedidoLocalProveedor", fields: [proveedorId], references: [id])
+  creadoPor     User                         @relation("CotizacionPedidoLocalAutor", fields: [creadoPorId], references: [id])
+  aprobadaPor   User?                        @relation("CotizacionPedidoLocalAprobador", fields: [aprobadaPorId], references: [id])
+  lineas        CotizacionPedidoLocalLinea[]
 
   @@unique([anio, numero])
   @@index([proveedorId])
@@ -2124,4 +2125,19 @@ model CotizacionPedidoLocalLinea {
 
   @@index([cotizacionId])
   @@index([pedidoLineaId])
+}
+
+// Solicitud de pago a medio armar: guarda lo escrito sin gastar número ni apartar lo comprado.
+// Se vuelve solicitud de verdad (con número) al crearla desde el formulario.
+model SolicitudPagoBorrador {
+  id          String   @id @default(uuid())
+  empresa     String   @default("MARTE")
+  titulo      String?
+  datos       Json
+  creadoPorId Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  creadoPor   User     @relation("SolicitudPagoBorradorAutor", fields: [creadoPorId], references: [id])
+
+  @@index([empresa, updatedAt])
 }

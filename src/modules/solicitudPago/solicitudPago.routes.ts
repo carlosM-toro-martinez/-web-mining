@@ -7,7 +7,11 @@ import { validate } from "../../middleware/validate.middleware.js";
 import { ROL_SUPERADMIN } from "../roles/permisos.catalogo.js";
 import { obtenerPermisosUsuario, tienePermiso } from "../roles/permisos.service.js";
 import { solicitudPagoController } from "./solicitudPago.controller.js";
+import { solicitudPagoBorradorService } from "./solicitudPagoBorrador.service.js";
 import {
+  borradorIdSchema,
+  EMPRESAS_SOLICITUDES,
+  guardarBorradorSchema,
   anularSolicitudSchema,
   createSolicitudSchema,
   entregaSolicitudSchema,
@@ -40,6 +44,29 @@ async function requirePermisoFirma(req: AuthRequest, res: Response, next: NextFu
 const router = Router();
 
 router.use(authenticate);
+
+// Borradores: los ve y arma quien puede crear solicitudes (antes de "/:id")
+function responderBorrador(res: Response, accion: () => Promise<unknown>, status = 200) {
+  return accion().then(
+    (data) => res.status(status).json({ success: true, data }),
+    (error: unknown) => {
+      const codigo = (error as { statusCode?: number }).statusCode ?? 400;
+      res.status(codigo).json({ success: false, error: (error as Error).message });
+    },
+  );
+}
+router.get("/borradores", requirePermiso(RECURSO, "crear"), (req: AuthRequest, res) => {
+  const empresa = EMPRESAS_SOLICITUDES.find((e) => e === req.query.empresa) ?? "MARTE";
+  void responderBorrador(res, () => solicitudPagoBorradorService.listar(empresa));
+});
+router.put("/borradores/:id", requirePermiso(RECURSO, "crear"), validate(guardarBorradorSchema), (req: AuthRequest, res) => {
+  const id = borradorIdSchema.safeParse(req.params.id);
+  if (!id.success) return void res.status(400).json({ success: false, error: "Identificador de borrador inválido" });
+  void responderBorrador(res, () => solicitudPagoBorradorService.guardar(id.data, req.user!.id, req.body));
+});
+router.delete("/borradores/:id", requirePermiso(RECURSO, "crear"), (req: AuthRequest, res) =>
+  void responderBorrador(res, () => solicitudPagoBorradorService.eliminar(String(req.params.id))),
+);
 
 // Consultas (antes de "/:id" para que no se tomen como un id)
 router.get("/resumen", requirePermiso(RECURSO, "ver"), solicitudPagoController.getResumen);

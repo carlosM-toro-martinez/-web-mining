@@ -154,3 +154,14 @@ export const defaultsQuerySchema = z
     mes: z.coerce.number().int().min(1).max(12),
   })
   .strict();
+
+// Borrador de solicitud: lo escrito en el formulario tal cual, sin exigir que esté completo
+export const guardarBorradorSchema = z
+  .object({
+    empresa: z.enum(EMPRESAS_SOLICITUDES),
+    titulo: z.string().trim().max(120).optional().nullable(),
+    datos: z.record(z.string(), z.unknown()).refine((d) => JSON.stringify(d).length <= 400_000, "El borrador es demasiado grande"),
+  })
+  .strict();
+
+export const borradorIdSchema = z.string().uuid();
