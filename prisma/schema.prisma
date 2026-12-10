@@ -2117,6 +2117,8 @@ model CotizacionPedidoLocalLinea {
   descripcion   String
   unidad        String
   cantidad      Decimal               @db.Decimal(12, 2)
+  // Lo que cobra el proveedor por unidad (se llena a mano o leyendo su proforma)
+  precioUnit    Decimal?              @db.Decimal(14, 4)
   cotizacion    CotizacionPedidoLocal @relation(fields: [cotizacionId], references: [id], onDelete: Cascade)
   pedidoLinea   PedidoLocalLinea?     @relation(fields: [pedidoLineaId], references: [id], onDelete: SetNull)
 

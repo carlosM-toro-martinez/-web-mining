@@ -72,6 +72,15 @@ const paraEliminarCotizacion = requireAlgunPermiso(["pedidosLocales.cotizaciones
 router.post("/cotizaciones/:id/aprobar", paraAprobarCotizacion, (req: AuthRequest, res) => void responder(res, () => s.aprobarCotizacion(actor(req), String(req.params.id))));
 router.post("/cotizaciones/:id/quitar-aprobacion", paraAprobarCotizacion, (req: AuthRequest, res) => void responder(res, () => s.quitarAprobacionCotizacion(actor(req), String(req.params.id))));
 router.delete("/cotizaciones/:id", paraEliminarCotizacion, (req: AuthRequest, res) => void responder(res, () => s.eliminarCotizacion(actor(req), String(req.params.id))));
+router.put("/cotizaciones/:id/precios", paraCotizar, (req: AuthRequest, res) =>
+  void responder(res, async () =>
+    s.guardarPreciosCotizacion(
+      actor(req),
+      String(req.params.id),
+      z.object({ precios: z.array(z.object({ lineaId: z.string().min(1), precioUnit: z.number().min(0).max(100000000).nullable() })).min(1).max(300) }).parse(req.body).precios,
+    ),
+  ),
+);
 router.post("/cotizaciones", paraCotizar, (req: AuthRequest, res) =>
   void responder(res, async () =>
     s.crearCotizacion(actor(req), z.object({ proveedorId: z.number().int().positive(), lineaIds: z.array(z.string().min(1)).min(1).max(200), nota: z.string().trim().max(500).optional().nullable() }).parse(req.body)),

@@ -645,8 +645,24 @@ function presentarCotizacion(c: Prisma.CotizacionPedidoLocalGetPayload<{ include
     aprobada: c.aprobadaAt != null,
     aprobadaEn: c.aprobadaAt?.toISOString() ?? null,
     aprobadaPor: c.aprobadaPor,
-    lineas: c.lineas.map((l) => ({ id: l.id, orden: l.orden, descripcion: l.descripcion, unidad: l.unidad, cantidad: Number(l.cantidad), pedidoLineaId: l.pedidoLineaId })),
+    lineas: c.lineas.map((l) => ({ id: l.id, orden: l.orden, descripcion: l.descripcion, unidad: l.unidad, cantidad: Number(l.cantidad), precioUnit: l.precioUnit == null ? null : Number(l.precioUnit), pedidoLineaId: l.pedidoLineaId })),
   };
+}
+
+// Guarda lo que cobra el proveedor por unidad (a mano o leído de su proforma). Vacío = sin precio.
+export async function guardarPreciosCotizacion(actor: Actor, id: string, precios: { lineaId: string; precioUnit: number | null }[]) {
+  const c = await contextoInterno(actor);
+  if (!c.puedeCotizar) throw new HttpError("No tienes permiso para cotizar", 403);
+  const cot = await prisma.cotizacionPedidoLocal.findUnique({ where: { id }, include: { lineas: { select: { id: true } } } });
+  if (!cot) throw new HttpError("Cotización no encontrada", 404);
+  const propias = new Set(cot.lineas.map((l) => l.id));
+  if (precios.some((p) => !propias.has(p.lineaId))) throw new HttpError("Una de las líneas no es de esta cotización", 400);
+  await prisma.$transaction(
+    precios.map((p) =>
+      prisma.cotizacionPedidoLocalLinea.update({ where: { id: p.lineaId }, data: { precioUnit: p.precioUnit == null ? null : new Prisma.Decimal(p.precioUnit) } }),
+    ),
+  );
+  return obtenerCotizacion(id);
 }
 
 export async function crearCotizacion(actor: Actor, dto: { proveedorId: number; lineaIds: string[]; nota?: string | null | undefined }) {
@@ -768,4 +784,4 @@ export async function eliminarCotizacion(actor: Actor, id: string) {
   return { id };
 }
 
-export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, porComprar, buscarProveedores, crearProveedor, crearCotizacion, listarCotizaciones, obtenerCotizacion, aprobarCotizacion, quitarAprobacionCotizacion, eliminarCotizacion };
+export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, porComprar, buscarProveedores, crearProveedor, crearCotizacion, listarCotizaciones, obtenerCotizacion, aprobarCotizacion, quitarAprobacionCotizacion, eliminarCotizacion, guardarPreciosCotizacion };
