@@ -14,6 +14,8 @@ import {
   registrarMovimientoMovilTx,
   valorReversoCompra,
 } from "../kardex/kardexMovil.service.js";
+import { RECEPCION_MUEVE_INVENTARIO } from "./compras.config.js";
+import { avisarCompraIncompleta } from "./compras.alertas.js";
 import type { CreateCompraDTO, RecibirCompraDTO, CompraQueryDTO, DocumentoCompraDTO } from "./compras.types.js";
 
 function calcularCPP(
@@ -430,7 +432,8 @@ export const comprasService = {
     }
 
     // Detectar si la operación es retroactiva
-    const periodoRecibo = await detectarPeriodo(compra.fechaOperacion);
+    // Por ahora recibir NO mueve el inventario (ver compras.config.ts): no hace falta saber el período
+    const periodoRecibo = RECEPCION_MUEVE_INVENTARIO ? await detectarPeriodo(compra.fechaOperacion) : ({ esRetroactivo: false } as const);
     const esRetroactivo = periodoRecibo.esRetroactivo;
     const periodoAnio = periodoRecibo.esRetroactivo ? periodoRecibo.periodoAnio : undefined;
     const periodoMes = periodoRecibo.esRetroactivo ? periodoRecibo.periodoMes : undefined;
@@ -440,7 +443,13 @@ export const comprasService = {
     const movimientos = [];
     for (const item of compra.items) {
       const cantidadRecibidaAhora = data.cantidadesRecibidas[item.id] ?? 0;
-      if (cantidadRecibidaAhora > 0) {
+      if (cantidadRecibidaAhora > 0 && !RECEPCION_MUEVE_INVENTARIO) {
+        // Solo se anota lo que llegó: sin stock, kardex ni CPP
+        await prisma.compraItem.update({
+          where: { id: item.id },
+          data: { cantidadRecibida: new Prisma.Decimal(item.cantidadRecibida).add(cantidadRecibidaAhora) },
+        });
+      } else if (cantidadRecibidaAhora > 0) {
         const precioUnit = item.precioUnit;
 
         if (esRetroactivo) {
@@ -704,9 +713,16 @@ export const comprasService = {
           compraId: id,
           cantidadesRecibidas: data.cantidadesRecibidas,
           nuevoEstado: newState,
+          muevioInventario: RECEPCION_MUEVE_INVENTARIO,
         },
       },
     });
+
+    // Si quedó algo sin llegar, se avisa de inmediato a quienes tengan el permiso de alerta
+    const llegoAlgoAhora = Object.values(data.cantidadesRecibidas).some((c) => (c ?? 0) > 0);
+    if (newState === "PARCIAL" && llegoAlgoAhora) {
+      await avisarCompraIncompleta(compraFinal, userId, compraFinal.usuarioRecibe?.nombre ?? null);
+    }
 
     logger.info({ userId, compraId: id, action: "RECIBIR_COMPRA" }, "Compra recibida");
 
@@ -842,8 +858,21 @@ export const comprasService = {
 
     let contraAsientos = 0;
 
+    // Desde que recibir ya no mueve el inventario, una compra puede tener mercadería recibida sin
+    // entradas de stock: solo se revierte lo que de verdad entró (por producto).
+    const entradasPorProducto = new Map<number, Prisma.Decimal>();
+    for (const m of await prisma.movimiento.findMany({
+      where: { referencia: "COMPRA", referenciaId: id, tipo: "ENTRADA" },
+      select: { productoId: true, cantidad: true },
+    })) {
+      entradasPorProducto.set(m.productoId, (entradasPorProducto.get(m.productoId) ?? new Prisma.Decimal(0)).add(m.cantidad));
+    }
+
     for (const item of compra.items) {
-      const recibido = new Prisma.Decimal(item.cantidadRecibida ?? 0);
+      const recibidoRegistrado = new Prisma.Decimal(item.cantidadRecibida ?? 0);
+      const movido = entradasPorProducto.get(item.productoId) ?? new Prisma.Decimal(0);
+      const recibido = Prisma.Decimal.min(recibidoRegistrado, movido);
+      entradasPorProducto.set(item.productoId, Prisma.Decimal.max(movido.sub(recibido), new Prisma.Decimal(0)));
       if (recibido.lte(0)) continue;
 
       if (esRetroactivo) {

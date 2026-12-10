@@ -159,12 +159,13 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
       {
         clave: "inventario.recepcion",
         nombre: "Recepción de compras",
-        descripcion: "Confirmar con las cantidades reales lo que llegó de cada pedido de compra (y la fórmula de IVA). Recibir actualiza el stock; anular una compra ya recibida lo revierte.",
+        descripcion: "Confirmar con las cantidades reales lo que llegó de cada pedido de compra. Por ahora recibir solo registra lo que llegó: no mueve el stock ni el costo.",
         acciones: [
           VER,
           { clave: "recibir", nombre: "Recibir" },
+          { clave: "alerta_incompletos", nombre: "Recibir aviso al instante cuando un pedido llega incompleto" },
           { clave: "recibir_solicitudes", nombre: "Ingresar a stock lo de solicitudes de pago (Marte)" },
-          { clave: "anular", nombre: "Anular compra ya recibida (revierte el stock)" },
+          { clave: "anular", nombre: "Anular compra ya recibida (revierte el stock si lo movió)" },
           { clave: "ver_anulaciones", nombre: "Ver historial de compras recibidas anuladas" },
         ],
       },
