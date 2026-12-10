@@ -170,9 +170,23 @@ export const authService = {
     if (data.email !== undefined) updateData.email = data.email.trim();
     if (data.role !== undefined) updateData.role = data.role;
     if (data.activo !== undefined) updateData.activo = data.activo;
+    if (data.password !== undefined) {
+      // Cambiar la contraseña de otra persona es solo del ADMIN; se cierran sus sesiones abiertas
+      if (solicitanteRole !== ROL_SUPERADMIN) {
+        throw new HttpError("Solo un ADMIN puede cambiar la contraseña de otro usuario", 403);
+      }
+      updateData.password = await bcrypt.hash(data.password, 10);
+      updateData.refreshToken = null;
+      updateData.refreshTokenExpiry = null;
+    }
 
     if (Object.keys(updateData).length === 0) {
       throw new HttpError("No hay datos para actualizar", 400);
+    }
+
+    if (updateData.email !== undefined) {
+      const otro = await prisma.user.findFirst({ where: { email: updateData.email, NOT: { id } }, select: { id: true } });
+      if (otro) throw new HttpError("Ese correo ya lo usa otra persona", 409);
     }
 
     const updated = await prisma.user.update({

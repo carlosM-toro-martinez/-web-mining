@@ -1024,7 +1024,7 @@ export async function obtenerResumen(user: { id: number; role: string }, q: Resu
 
 // ── Áreas ────────────────────────────────────────────────────────────────────
 const areaInclude = {
-  jefe: { select: { id: true, nombre: true } },
+  jefe: { select: { id: true, nombre: true, email: true } },
   miembros: { where: { activo: true }, select: { id: true, nombre: true, role: true }, orderBy: { nombre: "asc" as const } },
 };
 

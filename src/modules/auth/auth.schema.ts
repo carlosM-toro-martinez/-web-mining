@@ -42,6 +42,7 @@ export const changePasswordSchema = z.object({
 export const updateUserSchema = z.object({
   nombre: z.string().min(1).optional(),
   email: z.string().email().optional(),
+  password: z.string().min(6).optional(),
   role: roleInputSchema.optional(),
   activo: z.boolean().optional(),
 });
