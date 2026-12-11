@@ -554,34 +554,53 @@ export async function cerrarLinea(actor: Actor, lineaId: string, motivo: string)
   return presentar(pedido, actor);
 }
 
-// Cierra de una vez todo lo aprobado que todavía no se compró (ej.: al cotizar salió muy caro y se deja para después).
-// Lo que ya se compró o está en una solicitud de pago se respeta. Un solo aviso a quien pidió.
-export async function cerrarPedido(actor: Actor, pedidoId: string, motivo: string) {
+// Anula lo aprobado que todavía no se compró (ej.: al cotizar salió muy caro o el proveedor no tiene stock).
+// Sin "elegidas" anula todo lo que falta; con "elegidas", solo esas líneas y, si se indica, solo esa cantidad.
+// Lo ya comprado o puesto en una solicitud de pago se respeta. Un solo aviso a quien pidió.
+export async function cerrarPedido(actor: Actor, pedidoId: string, motivo: string, elegidas?: { lineaId: string; cantidad?: number | undefined }[]) {
   const c = await exigirUso(actor);
   if (!c.puedeAprobar) throw new HttpError("No puedes aprobar pedidos", 403);
   motivo = motivo.trim();
   if (motivo.length < 3) throw new HttpError("Escribe por qué no se comprará");
 
-  let cerradas = 0;
+  const resumen: string[] = [];
   const pedido = await prisma.$transaction(async (tx) => {
     const actual = await bloquear(tx, pedidoId);
     if (actual.canceladoAt) throw new HttpError("El pedido ya está cancelado", 409);
     const ahora = new Date();
+    const mapa = elegidas ? new Map(elegidas.map((e) => [e.lineaId, e.cantidad])) : null;
+    if (mapa) {
+      for (const id of mapa.keys()) if (!actual.lineas.some((l) => l.id === id)) throw new HttpError("Una de las líneas no es de este pedido", 400);
+    }
     for (const l of actual.lineas) {
-      if (l.estado !== "APROBADA") continue;
-      const comprado = r2(l.asignaciones.reduce((a, x) => a + Number(x.cantidad), 0));
-      if (comprado <= 0) {
+      if (mapa && !mapa.has(l.id)) continue;
+      if (l.estado !== "APROBADA") {
+        if (mapa) throw new HttpError(`"${l.descripcion}" ya no está aprobado: no se puede anular`, 409);
+        continue;
+      }
+      const aprobada = Number(l.cantidadAprobada ?? 0);
+      const asignado = r2(l.asignaciones.reduce((a, x) => a + Number(x.cantidad), 0));
+      const falta = r2(Math.max(0, aprobada - asignado));
+      if (falta <= 0) {
+        if (mapa) throw new HttpError(`"${l.descripcion}": ya se compró todo lo aprobado, no hay nada que anular`, 409);
+        continue;
+      }
+      const pedida = mapa?.get(l.id);
+      const anular = pedida == null ? falta : r2(pedida);
+      if (anular > falta + 0.0001) throw new HttpError(`"${l.descripcion}": solo se puede anular hasta ${falta} (lo demás ya se compró o está en una solicitud de pago)`, 409);
+      const nueva = r2(aprobada - anular);
+      if (nueva <= 0.0001) {
         await tx.pedidoLocalLinea.update({ where: { id: l.id }, data: { estado: "CERRADA", motivo, revisadoPorId: actor.id, revisadoAt: ahora } });
-        cerradas += 1;
-      } else if (comprado < Number(l.cantidadAprobada ?? 0) - 0.0001) {
+        resumen.push(`${l.descripcion} (todo)`);
+      } else {
         await tx.pedidoLocalLinea.update({
           where: { id: l.id },
-          data: { cantidadAprobada: new Prisma.Decimal(comprado), motivo: `Lo que faltaba no se comprará: ${motivo}`, revisadoPorId: actor.id, revisadoAt: ahora },
+          data: { cantidadAprobada: new Prisma.Decimal(nueva), motivo: `Se anularon ${anular} de lo aprobado: ${motivo}`, revisadoPorId: actor.id, revisadoAt: ahora },
         });
-        cerradas += 1;
+        resumen.push(`${l.descripcion} (${anular} de ${aprobada})`);
       }
     }
-    if (cerradas === 0) throw new HttpError("No hay nada que cerrar: todo lo aprobado ya se compró o está en una solicitud de pago", 409);
+    if (resumen.length === 0) throw new HttpError("No hay nada que anular: todo lo aprobado ya se compró o está en una solicitud de pago", 409);
     return tx.pedidoLocal.findUniqueOrThrow({ where: { id: pedidoId }, include: incluir });
   });
 
@@ -590,8 +609,8 @@ export async function cerrarPedido(actor: Actor, pedidoId: string, motivo: strin
       {
         userId: pedido.solicitanteId,
         tipo: "PEDIDO_LOCAL_CERRADO",
-        titulo: `Pedido ${numeroTexto(pedido.numero)}: lo que faltaba no se comprará`,
-        mensaje: motivo,
+        titulo: `Pedido ${numeroTexto(pedido.numero)}: algo no se comprará`,
+        mensaje: `${resumen.join("; ")}. Motivo: ${motivo}`.slice(0, 480),
         enlace: `/pedidos-locales/${pedido.id}`,
       },
     ]);

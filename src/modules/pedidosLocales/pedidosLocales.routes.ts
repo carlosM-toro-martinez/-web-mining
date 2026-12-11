@@ -8,6 +8,7 @@ import { requireAlgunPermiso } from "../../middleware/permiso.middleware.js";
 import {
   EMPRESAS_PEDIDO,
   cerrarLineaSchema,
+  cerrarPedidoSchema,
   crearPedidoSchema,
   editarPedidoSchema,
   listaQuerySchema,
@@ -114,7 +115,10 @@ router.post("/:id/revision", (req: AuthRequest, res) =>
   void responder(res, async () => s.revisar(actor(req), String(req.params.id), revisionSchema.parse(req.body))),
 );
 router.post("/:id/cerrar", (req: AuthRequest, res) =>
-  void responder(res, async () => s.cerrarPedido(actor(req), String(req.params.id), cerrarLineaSchema.parse(req.body).motivo)),
+  void responder(res, async () => {
+    const b = cerrarPedidoSchema.parse(req.body);
+    return s.cerrarPedido(actor(req), String(req.params.id), b.motivo, b.lineas);
+  }),
 );
 router.post("/lineas/:lineaId/cerrar", (req: AuthRequest, res) =>
   void responder(res, async () => s.cerrarLinea(actor(req), String(req.params.lineaId), cerrarLineaSchema.parse(req.body).motivo)),

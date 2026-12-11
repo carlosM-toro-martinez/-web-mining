@@ -64,6 +64,14 @@ export const revisionSchema = z
   })
   .strict();
 
+// Anular parte de un pedido: sin "lineas" se anula todo lo que falta; con "lineas", solo esas (y la cantidad indicada, o todo lo que falta si no se da)
+export const cerrarPedidoSchema = z
+  .object({
+    motivo: z.string().trim().min(3, "Escribe por qué no se comprará").max(300),
+    lineas: z.array(z.object({ lineaId: z.string().min(1), cantidad: z.number().positive().optional() }).strict()).min(1).max(200).optional(),
+  })
+  .strict();
+
 export const cerrarLineaSchema = z
   .object({ motivo: z.string().trim().min(3, "Escribe por qué no se comprará").max(300) })
   .strict();
