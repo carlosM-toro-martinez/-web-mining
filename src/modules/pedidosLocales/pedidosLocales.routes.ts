@@ -113,6 +113,9 @@ router.post("/:id/cancelar", (req: AuthRequest, res) => void responder(res, () =
 router.post("/:id/revision", (req: AuthRequest, res) =>
   void responder(res, async () => s.revisar(actor(req), String(req.params.id), revisionSchema.parse(req.body))),
 );
+router.post("/:id/cerrar", (req: AuthRequest, res) =>
+  void responder(res, async () => s.cerrarPedido(actor(req), String(req.params.id), cerrarLineaSchema.parse(req.body).motivo)),
+);
 router.post("/lineas/:lineaId/cerrar", (req: AuthRequest, res) =>
   void responder(res, async () => s.cerrarLinea(actor(req), String(req.params.lineaId), cerrarLineaSchema.parse(req.body).motivo)),
 );

@@ -554,6 +554,51 @@ export async function cerrarLinea(actor: Actor, lineaId: string, motivo: string)
   return presentar(pedido, actor);
 }
 
+// Cierra de una vez todo lo aprobado que todavía no se compró (ej.: al cotizar salió muy caro y se deja para después).
+// Lo que ya se compró o está en una solicitud de pago se respeta. Un solo aviso a quien pidió.
+export async function cerrarPedido(actor: Actor, pedidoId: string, motivo: string) {
+  const c = await exigirUso(actor);
+  if (!c.puedeAprobar) throw new HttpError("No puedes aprobar pedidos", 403);
+  motivo = motivo.trim();
+  if (motivo.length < 3) throw new HttpError("Escribe por qué no se comprará");
+
+  let cerradas = 0;
+  const pedido = await prisma.$transaction(async (tx) => {
+    const actual = await bloquear(tx, pedidoId);
+    if (actual.canceladoAt) throw new HttpError("El pedido ya está cancelado", 409);
+    const ahora = new Date();
+    for (const l of actual.lineas) {
+      if (l.estado !== "APROBADA") continue;
+      const comprado = r2(l.asignaciones.reduce((a, x) => a + Number(x.cantidad), 0));
+      if (comprado <= 0) {
+        await tx.pedidoLocalLinea.update({ where: { id: l.id }, data: { estado: "CERRADA", motivo, revisadoPorId: actor.id, revisadoAt: ahora } });
+        cerradas += 1;
+      } else if (comprado < Number(l.cantidadAprobada ?? 0) - 0.0001) {
+        await tx.pedidoLocalLinea.update({
+          where: { id: l.id },
+          data: { cantidadAprobada: new Prisma.Decimal(comprado), motivo: `Lo que faltaba no se comprará: ${motivo}`, revisadoPorId: actor.id, revisadoAt: ahora },
+        });
+        cerradas += 1;
+      }
+    }
+    if (cerradas === 0) throw new HttpError("No hay nada que cerrar: todo lo aprobado ya se compró o está en una solicitud de pago", 409);
+    return tx.pedidoLocal.findUniqueOrThrow({ where: { id: pedidoId }, include: incluir });
+  });
+
+  if (pedido.solicitanteId !== actor.id) {
+    await notificar([
+      {
+        userId: pedido.solicitanteId,
+        tipo: "PEDIDO_LOCAL_CERRADO",
+        titulo: `Pedido ${numeroTexto(pedido.numero)}: lo que faltaba no se comprará`,
+        mensaje: motivo,
+        enlace: `/pedidos-locales/${pedido.id}`,
+      },
+    ]);
+  }
+  return presentar(pedido, actor);
+}
+
 // Líneas aprobadas que todavía falta comprar: de aquí elige quien arma la solicitud
 // de pago. Con excluirSolicitudId, lo ya puesto en esa solicitud vuelve a contar como libre.
 // empresa: de cuál empresa (MARTE por defecto). paraCotizar: deja fuera lo que ya tiene una cotización aprobada.
@@ -810,7 +855,7 @@ export async function eliminarCotizacion(actor: Actor, id: string) {
   return { id };
 }
 
-export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, porComprar, buscarProveedores, crearProveedor, crearCotizacion, listarCotizaciones, obtenerCotizacion, aprobarCotizacion, quitarAprobacionCotizacion, eliminarCotizacion, guardarPreciosCotizacion };
+export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, cerrarPedido, porComprar, buscarProveedores, crearProveedor, crearCotizacion, listarCotizaciones, obtenerCotizacion, aprobarCotizacion, quitarAprobacionCotizacion, eliminarCotizacion, guardarPreciosCotizacion };
 
 
 // Todo lo aprobado en pedidos locales, una fila por cosa, con dónde está (aprobado, en solicitud, pagado,
