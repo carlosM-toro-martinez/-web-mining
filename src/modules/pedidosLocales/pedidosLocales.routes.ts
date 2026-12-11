@@ -6,6 +6,7 @@ import type { AuthRequest } from "../../middleware/auth.middleware.js";
 import { HttpError } from "../../errors/http.error.js";
 import { requireAlgunPermiso } from "../../middleware/permiso.middleware.js";
 import {
+  EMPRESAS_PEDIDO,
   cerrarLineaSchema,
   crearPedidoSchema,
   editarPedidoSchema,
@@ -47,7 +48,16 @@ router.get(
   requireAlgunPermiso(["pagos.solicitudes", "crear"], ["pagos.solicitudes", "editar"], ["pedidosLocales.cotizaciones", "ver"], ["pedidosLocales.cotizaciones", "crear"], ["pedidosLocales.aprobacion", "aprobar"]),
   (req: AuthRequest, res) =>
     void responder(res, async () =>
-      s.porComprar(z.object({ q: z.string().trim().max(100).optional(), excluirSolicitudId: z.string().max(80).optional() }).parse(req.query)),
+      s.porComprar(
+        z
+          .object({
+            q: z.string().trim().max(100).optional(),
+            excluirSolicitudId: z.string().max(80).optional(),
+            empresa: z.enum(EMPRESAS_PEDIDO).optional(),
+            paraCotizar: z.enum(["1", "0"]).optional().transform((v) => v === "1"),
+          })
+          .parse(req.query),
+      ),
     ),
 );
 
@@ -64,7 +74,7 @@ router.post("/proveedores", (req: AuthRequest, res) =>
 const paraVerCotizaciones = requireAlgunPermiso(["pagos.solicitudes", "crear"], ["pagos.solicitudes", "editar"], ["pedidosLocales.cotizaciones", "ver"], ["pedidosLocales.cotizaciones", "crear"], ["pedidosLocales.aprobacion", "aprobar"]);
 const paraCotizar = requireAlgunPermiso(["pagos.solicitudes", "crear"], ["pagos.solicitudes", "editar"], ["pedidosLocales.cotizaciones", "crear"], ["pedidosLocales.aprobacion", "aprobar"]);
 router.get("/cotizaciones", paraVerCotizaciones, (req: AuthRequest, res) =>
-  void responder(res, async () => ({ cotizaciones: await s.listarCotizaciones(z.object({ proveedorId: z.coerce.number().int().positive().optional() }).parse(req.query)) })),
+  void responder(res, async () => ({ cotizaciones: await s.listarCotizaciones(z.object({ proveedorId: z.coerce.number().int().positive().optional(), empresa: z.enum(EMPRESAS_PEDIDO).optional() }).parse(req.query)) })),
 );
 router.get("/cotizaciones/:id", paraVerCotizaciones, (req: AuthRequest, res) => void responder(res, () => s.obtenerCotizacion(String(req.params.id))));
 const paraAprobarCotizacion = requireAlgunPermiso(["pedidosLocales.cotizaciones", "aprobar"], ["pedidosLocales.aprobacion", "aprobar"]);

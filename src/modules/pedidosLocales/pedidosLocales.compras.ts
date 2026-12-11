@@ -31,7 +31,6 @@ export async function validarAsignaciones(
 ) {
   const todas = items.flatMap((i) => i.pedidos ?? []);
   if (todas.length === 0) return new Map<string, { descripcion: string; unidad: string }>();
-  if (opciones.empresa !== "MARTE") throw new HttpError("Los pedidos locales son solo de Marte", 400);
 
   items.forEach((item, indice) => {
     const ids = (item.pedidos ?? []).map((p) => p.pedidoLineaId);
@@ -48,7 +47,7 @@ export async function validarAsignaciones(
       unidad: true,
       estado: true,
       cantidadAprobada: true,
-      pedido: { select: { numero: true, canceladoAt: true } },
+      pedido: { select: { numero: true, canceladoAt: true, empresa: true } },
     },
   });
   const porId = new Map(lineas.map((l) => [l.id, l]));
@@ -72,6 +71,7 @@ export async function validarAsignaciones(
     if (!linea) throw new HttpError("Una línea de pedido ya no existe: vuelve a elegirla", 409);
     const nombre = `"${linea.descripcion}" (pedido ${numeroPedido(linea.pedido.numero)})`;
     if (linea.pedido.canceladoAt) throw new HttpError(`${nombre}: el pedido fue cancelado`, 409);
+    if (linea.pedido.empresa !== opciones.empresa) throw new HttpError(`${nombre}: es un pedido de ${linea.pedido.empresa}, y esta solicitud es de ${opciones.empresa}`, 409);
     if (linea.estado !== "APROBADA") throw new HttpError(`${nombre}: no está aprobada`, 409);
     const aprobada = Number(linea.cantidadAprobada ?? 0);
     const libre = Math.round((aprobada - (yaAsignado.get(id) ?? 0)) * 100) / 100;

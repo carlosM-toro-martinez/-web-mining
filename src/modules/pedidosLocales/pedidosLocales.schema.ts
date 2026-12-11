@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const EMPRESAS_PEDIDO = ["MARTE", "EMUSA"] as const;
+
 const cantidad = z
   .number({ message: "Cantidad inválida" })
   .positive("La cantidad debe ser mayor a cero")
@@ -12,6 +14,8 @@ const lineaSchema = z
     descripcion: z.string().trim().max(300, "Descripción demasiado larga").default(""),
     unidad: z.string().trim().min(1, "Falta la unidad").max(30, "Unidad demasiado larga"),
     cantidad,
+    // Proveedor sugerido: solo vale cuando quien pide también aprueba (su pedido queda aprobado)
+    proveedorId: z.number().int().positive().optional().nullable(),
   })
   .strict();
 
@@ -22,6 +26,7 @@ export const crearPedidoSchema = z
     // Generado en el teléfono: si llega dos veces, no se crea otro pedido
     clienteId: z.string().min(8).max(80),
     areaId: z.number().int().positive(),
+    empresa: z.enum(EMPRESAS_PEDIDO).default("MARTE"),
     // Fecha y hora en que se hizo en el teléfono
     creadoEn: z.string().datetime({ offset: true, message: "Fecha y hora inválidas" }),
     nota: z.string().trim().max(500).optional().nullable(),
@@ -64,6 +69,7 @@ export const cerrarLineaSchema = z
 export const listaQuerySchema = z.object({
   vista: z.enum(["mios", "todos", "por_aprobar"]).default("mios"),
   areaId: z.coerce.number().int().positive().optional(),
+  empresa: z.enum(EMPRESAS_PEDIDO).optional(),
   q: z.string().trim().max(100).optional(),
   desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   hasta: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),

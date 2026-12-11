@@ -2095,6 +2095,7 @@ model CotizacionPedidoLocal {
   anio          Int
   numero        Int
   proveedorId   Int
+  empresa       String                       @default("MARTE")
   creadoPorId   Int
   nota          String?
   createdAt     DateTime                     @default(now())
