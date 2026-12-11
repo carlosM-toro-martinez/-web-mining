@@ -155,7 +155,9 @@ function seguimientoLinea(l: LineaCompleta) {
 
   let etapa: Etapa | null = null;
   if (l.estado === "APROBADA") {
-    if (recibido - recogido > 0.0001) etapa = "EN_ALMACEN";
+    // Un servicio no pasa por almacén: pagado todo, está completo
+    if (l.esServicio) etapa = aprobada > 0 && pagado >= aprobada - 0.0001 ? "RECOGIDO" : enCompra > 0 ? "EN_COMPRA" : "APROBADA";
+    else if (recibido - recogido > 0.0001) etapa = "EN_ALMACEN";
     else if (aprobada > 0 && recogido >= aprobada - 0.0001) etapa = "RECOGIDO";
     else if (pagado - recibido > 0.0001) etapa = "EN_CAMINO";
     else if (enCompra - recibido > 0.0001) etapa = "EN_COMPRA";
@@ -221,6 +223,7 @@ function presentar(p: PedidoCompleto, actor: Actor) {
       revisadoPor: l.revisadoPor,
       revisadoAt: l.revisadoAt?.toISOString() ?? null,
       proveedor: l.proveedor,
+      esServicio: l.esServicio,
       seguimiento: seguimientos.get(l.id)!,
     })),
   };
@@ -253,6 +256,7 @@ async function validarLineas(lineas: CrearPedidoDTO["lineas"]) {
       unidad: l.unidad,
       cantidad: new Prisma.Decimal(l.cantidad),
       proveedorId: l.proveedorId ?? null,
+      esServicio: l.esServicio ?? false,
     };
   });
 }

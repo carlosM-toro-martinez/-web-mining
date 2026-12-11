@@ -16,6 +16,8 @@ const lineaSchema = z
     cantidad,
     // Proveedor sugerido: solo vale cuando quien pide también aprueba (su pedido queda aprobado)
     proveedorId: z.number().int().positive().optional().nullable(),
+    // Un servicio no llega a almacén: se completa al pagarse
+    esServicio: z.boolean().optional(),
   })
   .strict();
 

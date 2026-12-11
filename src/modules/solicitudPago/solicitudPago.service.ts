@@ -5,7 +5,7 @@ import { HttpError } from "../../errors/http.error.js";
 import { tieneRecepciones } from "../almacenSolicitud/almacenSolicitud.service.js";
 import { notificar } from "../notificaciones/notificaciones.service.js";
 import { cerrarFaltantes } from "../pedidosLocales/pedidosLocales.compras.js";
-import { descripcionDocumento, referenciaDocumento, validarAsignaciones } from "../pedidosLocales/pedidosLocales.compras.js";
+import { descripcionDocumento, hayCosasParaAlmacen, referenciaDocumento, validarAsignaciones } from "../pedidosLocales/pedidosLocales.compras.js";
 import { EMPRESA_SOLICITUDES, TIPOS_FIRMA } from "./solicitudPago.schema.js";
 import type {
   AnularSolicitudDTO,
@@ -193,21 +193,24 @@ async function itemsParaGuardar(tx: Prisma.TransactionClient, items: ItemPrepara
 }
 
 const conPedidos = (items: ItemPreparado[]) => items.some((i) => i.pedidos.length > 0);
+// Lo comprado con pedidos locales lo recibe almacén, salvo que todo sean servicios
+const cosasParaAlmacen = (items: ItemPreparado[]) => hayCosasParaAlmacen(items.flatMap((i) => i.pedidos.map((a) => a.pedidoLineaId)));
 
 // Avisa a quienes pidieron cuando lo suyo entra en una solicitud o se paga
 async function avisarPedidos(solicitudId: string, tipo: "EN_COMPRA" | "PAGADA") {
   try {
     const asignaciones = await prisma.solicitudPagoAsignacion.findMany({
       where: { solicitudItem: { solicitudId } },
-      select: { cantidad: true, pedidoLinea: { select: { id: true, descripcion: true, unidad: true, cantidadAprobada: true, pedido: { select: { id: true, numero: true, solicitanteId: true } } } } },
+      select: { cantidad: true, pedidoLinea: { select: { id: true, descripcion: true, unidad: true, cantidadAprobada: true, esServicio: true, pedido: { select: { id: true, numero: true, solicitanteId: true } } } } },
     });
     // Si lo que se compra es menos de lo aprobado, se dice cuánto falta
     const compradoPorLinea = new Map<string, number>();
     for (const a of asignaciones) compradoPorLinea.set(a.pedidoLinea.id, (compradoPorLinea.get(a.pedidoLinea.id) ?? 0) + Number(a.cantidad));
-    const porPedido = new Map<string, { numero: number; userId: number; cosas: string[] }>();
+    const porPedido = new Map<string, { numero: number; userId: number; cosas: string[]; soloServicios: boolean }>();
     for (const a of asignaciones) {
       const p = a.pedidoLinea.pedido;
-      const actual = porPedido.get(p.id) ?? { numero: p.numero, userId: p.solicitanteId, cosas: [] };
+      const actual = porPedido.get(p.id) ?? { numero: p.numero, userId: p.solicitanteId, cosas: [], soloServicios: true };
+      if (!a.pedidoLinea.esServicio) actual.soloServicios = false;
       const aprobada = Number(a.pedidoLinea.cantidadAprobada ?? 0);
       const comprado = compradoPorLinea.get(a.pedidoLinea.id) ?? 0;
       actual.cosas.push(
@@ -221,7 +224,7 @@ async function avisarPedidos(solicitudId: string, tipo: "EN_COMPRA" | "PAGADA") 
       [...porPedido.entries()].map(([id, p]) => ({
         userId: p.userId,
         tipo: tipo === "EN_COMPRA" ? "PEDIDO_LOCAL_EN_COMPRA" : "PEDIDO_LOCAL_EN_CAMINO",
-        titulo: `Pedido N° ${String(p.numero).padStart(4, "0")}: ${tipo === "EN_COMPRA" ? "ya se está comprando" : "ya se pagó, está en camino"}`,
+        titulo: `Pedido N° ${String(p.numero).padStart(4, "0")}: ${tipo === "EN_COMPRA" ? "ya se está comprando" : p.soloServicios ? "ya se pagó, el servicio está completo" : "ya se pagó, está en camino"}`,
         mensaje: p.cosas.slice(0, 5).join(", ") + (p.cosas.length > 5 ? ` y ${p.cosas.length - 5} más` : ""),
         enlace: `/pedidos-locales/${id}`,
       })),
@@ -299,7 +302,7 @@ export const solicitudPagoService = {
     const { anio, mes } = anioMes(data.fecha);
     const empresa = data.empresa ?? EMPRESA_SOLICITUDES;
     // Lo comprado con pedidos locales siempre lo recibe almacén
-    const paraAlmacen = conPedidos(items) || (data.paraAlmacen ?? false);
+    const paraAlmacen = (await cosasParaAlmacen(items)) || (data.paraAlmacen ?? false);
 
     const usuario = await prisma.user.findUnique({ where: { id: userId }, select: { nombre: true } });
     const defaults = await this.getDefaults(anio, mes, empresa);
@@ -394,6 +397,7 @@ export const solicitudPagoService = {
     await exigirSinRecepciones(id, "modificar");
     await validarVinculos(data.proveedorId, data.compraId);
     const items = prepararItems(data.items);
+    const paraAlmacenEdit = await cosasParaAlmacen(items);
     const total = sumar(items);
     const { anio, mes } = anioMes(data.fecha);
 
@@ -455,7 +459,7 @@ export const solicitudPagoService = {
           ...(data.estadoEntrega ? { estadoEntrega: data.estadoEntrega } : {}),
           ...(data.notaEntrega !== undefined ? { notaEntrega: data.notaEntrega || null } : {}),
           ...(volvioABorrador ? { estado: "BORRADOR" as const } : {}),
-          ...(conPedidos(items) ? { paraAlmacen: true } : data.paraAlmacen !== undefined ? { paraAlmacen: data.paraAlmacen } : {}),
+          ...(conPedidos(items) ? { paraAlmacen: paraAlmacenEdit || (data.paraAlmacen ?? false) } : data.paraAlmacen !== undefined ? { paraAlmacen: data.paraAlmacen } : {}),
           items: { create: itemsGuardar },
         },
         include: incluir,

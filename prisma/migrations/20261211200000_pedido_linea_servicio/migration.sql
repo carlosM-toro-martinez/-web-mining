@@ -1,0 +1,1 @@
+ALTER TABLE "PedidoLocalLinea" ADD COLUMN "esServicio" BOOLEAN NOT NULL DEFAULT false;

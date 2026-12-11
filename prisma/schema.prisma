@@ -2059,6 +2059,8 @@ model PedidoLocalLinea {
   revisadoAt       DateTime?
   // A qué proveedor se comprará (lo elige quien aprueba; opcional)
   proveedorId      Int?
+  // Servicio (no llega nada a almacén): al pagarse el pedido queda completado
+  esServicio       Boolean                      @default(false)
   pedido           PedidoLocal                  @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
   proveedor        Proveedor?                   @relation("PedidoLocalLineaProveedor", fields: [proveedorId], references: [id], onDelete: SetNull)
   producto         Producto?                    @relation(fields: [productoId], references: [id])

@@ -19,6 +19,13 @@ export const asignacionVigente = {
   solicitudItem: { solicitud: { estado: { not: "ANULADA" as const } } },
 } satisfies Prisma.SolicitudPagoAsignacionWhereInput;
 
+// ¿Entre estas líneas de pedido hay algo físico que almacén deba recibir? Si todo es servicio, no.
+export async function hayCosasParaAlmacen(lineaIds: string[]) {
+  const ids = [...new Set(lineaIds)];
+  if (ids.length === 0) return false;
+  return (await prisma.pedidoLocalLinea.count({ where: { id: { in: ids }, esServicio: false } })) > 0;
+}
+
 const numeroPedido = (n: number) => `N° ${String(n).padStart(4, "0")}`;
 
 // Valida las líneas de pedido que se van a pagar en una solicitud. Debe llamarse
