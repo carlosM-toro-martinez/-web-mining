@@ -9,6 +9,7 @@ import { ROL_SUPERADMIN } from "../roles/permisos.catalogo.js";
 import { obtenerPermisosUsuario, tienePermiso } from "../roles/permisos.service.js";
 import { listaQuerySchema, recepcionPedidosSchema, recepcionSolicitudSchema, recogidoSchema } from "./almacenSolicitud.schema.js";
 import { almacenSolicitudService } from "./almacenSolicitud.service.js";
+import { seguimientoGeneral } from "../pedidosLocales/pedidosLocales.service.js";
 
 function responder<T>(res: Response, accion: () => Promise<T>) {
   return accion().then(
@@ -31,6 +32,29 @@ router.get("/", requireAlgunPermiso(["inventario.compras", "ver"], ["inventario.
     const { empresa, todas } = listaQuerySchema.parse(req.query);
     return almacenSolicitudService.listar(empresa, todas);
   });
+});
+
+// Todo lo aprobado en pedidos locales y dónde está (pagado o no): una fila por cosa
+const seguimientoQuerySchema = z
+  .object({
+    q: z.string().trim().max(120).optional(),
+    etapa: z.string().optional(),
+    empresa: z.enum(["MARTE", "EMUSA"]).optional(),
+    desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    hasta: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    page: z.coerce.number().int().min(1).optional(),
+    limit: z.coerce.number().int().min(1).max(200).optional(),
+  })
+  .strict();
+
+router.get("/seguimiento", requireAlgunPermiso(["inventario.compras", "ver"], ["inventario.recepcion", "ver"]), (req: AuthRequest, res: Response) => {
+  void (async () => {
+    try {
+      res.json({ success: true, ...(await seguimientoGeneral(seguimientoQuerySchema.parse(req.query))) });
+    } catch (error) {
+      res.status(error instanceof z.ZodError ? 400 : 500).json({ success: false, error: error instanceof z.ZodError ? (error.issues[0]?.message ?? "Datos inválidos") : (error as Error).message });
+    }
+  })();
 });
 
 router.post("/:id/recepciones", requirePermiso("inventario.recepcion", "recibir"), (req: AuthRequest, res) => {

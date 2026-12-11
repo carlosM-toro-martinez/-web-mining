@@ -145,7 +145,7 @@ export type Etapa = (typeof ETAPAS)[number];
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 // Dónde está cada línea: se calcula con las solicitudes de pago y lo que llegó a almacén
-function seguimientoLinea(l: LineaCompleta) {
+function seguimientoLinea(l: Pick<LineaCompleta, "cantidadAprobada" | "estado" | "asignaciones" | "esServicio">) {
   const aprobada = Number(l.cantidadAprobada ?? 0);
   const enCompra = r2(l.asignaciones.reduce((a, x) => a + Number(x.cantidad), 0));
   const pagado = r2(l.asignaciones.filter((x) => x.solicitudItem.solicitud.estado === "PAGADA").reduce((a, x) => a + Number(x.cantidad), 0));
@@ -811,3 +811,94 @@ export async function eliminarCotizacion(actor: Actor, id: string) {
 }
 
 export const pedidosLocalesService = { contexto, catalogo, crear, listar, obtener, editar, cancelar, revisar, cerrarLinea, porComprar, buscarProveedores, crearProveedor, crearCotizacion, listarCotizaciones, obtenerCotizacion, aprobarCotizacion, quitarAprobacionCotizacion, eliminarCotizacion, guardarPreciosCotizacion };
+
+
+// Todo lo aprobado en pedidos locales, una fila por cosa, con dónde está (aprobado, en solicitud, pagado,
+// llegó a almacén o ya recogido). Lo usan almacén y compras para seguir lo que va a llegar: no depende de
+// si ya se pagó o no.
+export async function seguimientoGeneral(q: {
+  q?: string | undefined;
+  etapa?: string | undefined;
+  empresa?: string | undefined;
+  desde?: string | undefined;
+  hasta?: string | undefined;
+  page?: number | undefined;
+  limit?: number | undefined;
+}) {
+  const where: Prisma.PedidoLocalLineaWhereInput = {
+    estado: "APROBADA",
+    cantidadAprobada: { gt: 0 },
+    pedido: {
+      canceladoAt: null,
+      ...(q.empresa ? { empresa: q.empresa } : {}),
+      ...(q.desde || q.hasta
+        ? { creadoEn: { ...(q.desde ? { gte: new Date(`${q.desde}T00:00:00-04:00`) } : {}), ...(q.hasta ? { lte: new Date(`${q.hasta}T23:59:59.999-04:00`) } : {}) } }
+        : {}),
+    },
+  };
+  const filas = await prisma.pedidoLocalLinea.findMany({
+    where,
+    orderBy: [{ pedido: { creadoEn: "desc" } }, { pedido: { numero: "desc" } }, { orden: "asc" }],
+    include: {
+      proveedor: { select: { id: true, nombre: true } },
+      pedido: { select: { id: true, numero: true, empresa: true, creadoEn: true, area: { select: { nombre: true } }, solicitante: { select: { nombre: true } } } },
+      asignaciones: {
+        where: asignacionVigente,
+        include: {
+          solicitudItem: { select: { documento: true, solicitud: { select: { id: true, numero: true, mes: true, anio: true, estado: true, fechaPago: true, beneficiarioNombre: true, numeroFactura: true } } } },
+          recepciones: {
+            where: { recepcion: { OR: [{ compraId: null }, { compra: { estado: { not: "ANULADA" } } }] } },
+            select: { cantidad: true, recogidoAt: true, recepcion: { select: { fechaLlegada: true } } },
+          },
+        },
+      },
+    },
+  });
+
+  const norm = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const palabras = q.q ? norm(q.q.trim()).split(/\s+/).filter(Boolean) : [];
+  let todas = filas.map((l) => {
+    const seg = seguimientoLinea(l);
+    const documentos = [...new Set(l.asignaciones.flatMap((a) => [a.solicitudItem.documento, a.solicitudItem.solicitud.numeroFactura]).flatMap((d) => (d ? d.split(",").map((x) => x.trim()) : [])).filter(Boolean))];
+    const pagadoBeneficiario = l.asignaciones[0]?.solicitudItem.solicitud.beneficiarioNombre ?? null;
+    return {
+      lineaId: l.id,
+      pedidoId: l.pedido.id,
+      pedidoNumero: l.pedido.numero,
+      empresa: l.pedido.empresa,
+      fecha: l.pedido.creadoEn.toISOString(),
+      area: l.pedido.area.nombre,
+      solicitante: l.pedido.solicitante.nombre,
+      descripcion: l.descripcion,
+      unidad: l.unidad,
+      cantidad: Number(l.cantidadAprobada ?? 0),
+      esServicio: l.esServicio,
+      proveedor: l.proveedor?.nombre ?? pagadoBeneficiario,
+      etapa: seg.etapa as Etapa,
+      enCompra: seg.enCompra,
+      pagado: seg.pagado,
+      recibido: seg.recibido,
+      recogido: seg.recogido,
+      solicitudes: seg.solicitudes,
+      documentos,
+      ultimaLlegada: seg.ultimaLlegada,
+    };
+  });
+  if (palabras.length) {
+    todas = todas.filter((f) => {
+      const texto = norm([f.descripcion, f.area, f.solicitante, f.proveedor ?? "", `n ${f.pedidoNumero} ${f.pedidoNumero}`, ...f.documentos, ...f.solicitudes.map((s) => `sol ${s.numero}`)].join(" "));
+      return palabras.every((p) => texto.includes(p));
+    });
+  }
+  const conteos: Record<Etapa, number> = { APROBADA: 0, EN_COMPRA: 0, EN_CAMINO: 0, EN_ALMACEN: 0, RECOGIDO: 0 };
+  for (const f of todas) conteos[f.etapa] += 1;
+  const total = todas.length;
+  const visibles = q.etapa && (ETAPAS as readonly string[]).includes(q.etapa) ? todas.filter((f) => f.etapa === q.etapa) : todas;
+  const limit = Math.min(200, Math.max(1, q.limit ?? 50));
+  const page = Math.max(1, q.page ?? 1);
+  return {
+    data: visibles.slice((page - 1) * limit, page * limit),
+    meta: { page, limit, total: visibles.length, totalPages: Math.max(1, Math.ceil(visibles.length / limit)) },
+    conteos: { ...conteos, TODAS: total },
+  };
+}
