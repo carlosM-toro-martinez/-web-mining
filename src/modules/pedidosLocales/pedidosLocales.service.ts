@@ -16,6 +16,7 @@ import { ROL_SUPERADMIN } from "../roles/permisos.catalogo.js";
 import { obtenerPermisosUsuario, tienePermiso } from "../roles/permisos.service.js";
 import type { CrearPedidoDTO, EditarPedidoDTO, ListaQuery, RevisionDTO } from "./pedidosLocales.schema.js";
 import { asignacionVigente } from "./pedidosLocales.compras.js";
+import { codigoPedido, siguienteNumeroArea } from "./pedidosLocales.codigo.js";
 
 const PERMISO_VER: [string, string] = ["pedidosLocales.pedidos", "ver"];
 const PERMISO_CREAR: [string, string] = ["pedidosLocales.pedidos", "crear"];
@@ -113,7 +114,7 @@ export async function catalogo(actor: Actor) {
 }
 
 const incluir = {
-  area: { select: { id: true, nombre: true } },
+  area: { select: { id: true, nombre: true, codigo: true } },
   solicitante: { select: { id: true, nombre: true } },
   lineas: {
     orderBy: { orden: "asc" },
@@ -196,6 +197,7 @@ function presentar(p: PedidoCompleto, actor: Actor) {
   return {
     id: p.id,
     numero: p.numero,
+    codigo: codigoPedido(p),
     clienteId: p.clienteId,
     empresa: p.empresa,
     area: p.area,
@@ -224,6 +226,8 @@ function presentar(p: PedidoCompleto, actor: Actor) {
       revisadoAt: l.revisadoAt?.toISOString() ?? null,
       proveedor: l.proveedor,
       esServicio: l.esServicio,
+      proveedorSugerido: l.proveedorSugerido,
+      precioSugerido: l.precioSugerido == null ? null : Number(l.precioSugerido),
       seguimiento: seguimientos.get(l.id)!,
     })),
   };
@@ -257,6 +261,8 @@ async function validarLineas(lineas: CrearPedidoDTO["lineas"]) {
       cantidad: new Prisma.Decimal(l.cantidad),
       proveedorId: l.proveedorId ?? null,
       esServicio: l.esServicio ?? false,
+      proveedorSugerido: l.proveedorSugerido?.trim() || null,
+      precioSugerido: l.precioSugerido != null && l.precioSugerido > 0 ? new Prisma.Decimal(l.precioSugerido) : null,
     };
   });
 }
@@ -272,7 +278,6 @@ async function aprobadores(excepto: number) {
   return usuarios.map((u) => u.id);
 }
 
-const numeroTexto = (n: number) => `N° ${String(n).padStart(4, "0")}`;
 
 export async function crear(actor: Actor, dto: CrearPedidoDTO) {
   // Reenvío desde el teléfono: devolver el que ya llegó
@@ -299,8 +304,9 @@ export async function crear(actor: Actor, dto: CrearPedidoDTO) {
   }
   let pedido: PedidoCompleto;
   try {
-    pedido = await prisma.pedidoLocal.create({
+    pedido = await prisma.$transaction(async (tx) => tx.pedidoLocal.create({
       data: {
+        numeroArea: await siguienteNumeroArea(tx, dto.areaId),
         clienteId: dto.clienteId,
         empresa: dto.empresa,
         areaId: dto.areaId,
@@ -316,7 +322,7 @@ export async function crear(actor: Actor, dto: CrearPedidoDTO) {
         },
       },
       include: incluir,
-    });
+    }));
   } catch (error) {
     // Dos envíos simultáneos del mismo pedido: gana el primero
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
@@ -332,7 +338,7 @@ export async function crear(actor: Actor, dto: CrearPedidoDTO) {
       destinos.map((userId) => ({
         userId,
         tipo: "PEDIDO_LOCAL_NUEVO",
-        titulo: `Pedido local ${numeroTexto(pedido.numero)} por aprobar`,
+        titulo: `Pedido local ${codigoPedido(pedido)} por aprobar`,
         mensaje: `${pedido.solicitante.nombre} (${pedido.area.nombre}) pidió ${pedido.lineas.length} ${pedido.lineas.length === 1 ? "cosa" : "cosas"}.`,
         enlace: `/pedidos-locales/${pedido.id}`,
       })),
@@ -374,7 +380,8 @@ export async function listar(actor: Actor, q: ListaQuery) {
       OR: [
         { lineas: { some: { descripcion: { contains: texto, mode: "insensitive" } } } },
         { solicitante: { nombre: { contains: texto, mode: "insensitive" } } },
-        ...(Number.isInteger(numero) && numero > 0 ? [{ numero }] : []),
+        { area: { codigo: { contains: texto.split(/[\s/]/)[0] ?? texto, mode: "insensitive" } } },
+        ...(Number.isInteger(numero) && numero > 0 && numero < 1_000_000 ? [{ numeroArea: numero }] : []),
       ],
     });
   }
@@ -418,9 +425,11 @@ export async function editar(actor: Actor, id: string, dto: EditarPedidoDTO) {
     const actual = await bloquear(tx, id);
     exigirEditable(actual, actor);
     await tx.pedidoLocalLinea.deleteMany({ where: { pedidoId: id } });
+    // Si lo pasan a otra área, toma el siguiente número de esa área
+    const numeroArea = actual.areaId === dto.areaId ? actual.numeroArea : await siguienteNumeroArea(tx, dto.areaId);
     return tx.pedidoLocal.update({
       where: { id },
-      data: { areaId: dto.areaId, nota: dto.nota || null, lineas: { create: lineas.map(({ proveedorId: _p, ...l }) => l) } },
+      data: { areaId: dto.areaId, numeroArea, nota: dto.nota || null, lineas: { create: lineas.map(({ proveedorId: _p, ...l }) => l) } },
       include: incluir,
     });
   });
@@ -500,7 +509,7 @@ export async function revisar(actor: Actor, id: string, dto: RevisionDTO) {
       {
         userId: pedido.solicitanteId,
         tipo: "PEDIDO_LOCAL_REVISADO",
-        titulo: `Tu pedido ${numeroTexto(pedido.numero)} fue revisado`,
+        titulo: `Tu pedido ${codigoPedido(pedido)} fue revisado`,
         mensaje: `${partes.join(" y ")}.`,
         enlace: `/pedidos-locales/${pedido.id}`,
       },
@@ -545,7 +554,7 @@ export async function cerrarLinea(actor: Actor, lineaId: string, motivo: string)
       {
         userId: pedido.solicitanteId,
         tipo: "PEDIDO_LOCAL_CERRADO",
-        titulo: `Pedido ${numeroTexto(pedido.numero)}: algo no se comprará`,
+        titulo: `Pedido ${codigoPedido(pedido)}: algo no se comprará`,
         mensaje: `"${l.descripcion}": ${motivo}`,
         enlace: `/pedidos-locales/${pedido.id}`,
       },
@@ -609,7 +618,7 @@ export async function cerrarPedido(actor: Actor, pedidoId: string, motivo: strin
       {
         userId: pedido.solicitanteId,
         tipo: "PEDIDO_LOCAL_CERRADO",
-        titulo: `Pedido ${numeroTexto(pedido.numero)}: algo no se comprará`,
+        titulo: `Pedido ${codigoPedido(pedido)}: algo no se comprará`,
         mensaje: `${resumen.join("; ")}. Motivo: ${motivo}`.slice(0, 480),
         enlace: `/pedidos-locales/${pedido.id}`,
       },
@@ -636,7 +645,8 @@ export async function porComprar(q: { q?: string | undefined; excluirSolicitudId
               { pedido: { area: { nombre: { contains: texto, mode: "insensitive" } } } },
               { pedido: { solicitante: { nombre: { contains: texto, mode: "insensitive" } } } },
               { proveedor: { nombre: { contains: texto, mode: "insensitive" } } },
-              ...(Number.isInteger(numero) && numero > 0 ? [{ pedido: { numero } }] : []),
+              { pedido: { area: { codigo: { contains: texto.split(/[\s/]/)[0] ?? texto, mode: "insensitive" } } } },
+              ...(Number.isInteger(numero) && numero > 0 && numero < 1_000_000 ? [{ pedido: { numeroArea: numero } }] : []),
             ],
           }
         : {}),
@@ -644,7 +654,7 @@ export async function porComprar(q: { q?: string | undefined; excluirSolicitudId
     include: {
       producto: { select: { id: true, codigo: true, nombre: true, unidad: true } },
       proveedor: { select: { id: true, nombre: true } },
-      pedido: { select: { id: true, numero: true, creadoEn: true, area: { select: { id: true, nombre: true } }, solicitante: { select: { id: true, nombre: true } } } },
+      pedido: { select: { id: true, numero: true, numeroArea: true, creadoEn: true, area: { select: { id: true, nombre: true, codigo: true } }, solicitante: { select: { id: true, nombre: true } } } },
       asignaciones: {
         where: { ...asignacionVigente, ...(q.excluirSolicitudId ? { NOT: { solicitudItem: { solicitudId: q.excluirSolicitudId } } } : {}) },
         select: { cantidad: true },
@@ -669,7 +679,9 @@ export async function porComprar(q: { q?: string | undefined; excluirSolicitudId
         aprobada,
         comprado,
         libre: r2(aprobada - comprado),
-        pedido: { id: l.pedido.id, numero: l.pedido.numero, creadoEn: l.pedido.creadoEn.toISOString(), area: l.pedido.area, solicitante: l.pedido.solicitante },
+        proveedorSugerido: l.proveedorSugerido,
+        precioSugerido: l.precioSugerido == null ? null : Number(l.precioSugerido),
+        pedido: { id: l.pedido.id, numero: l.pedido.numero, codigo: codigoPedido(l.pedido), creadoEn: l.pedido.creadoEn.toISOString(), area: l.pedido.area, solicitante: l.pedido.solicitante },
       };
     })
     .filter((l) => l.libre > 0);
@@ -905,7 +917,7 @@ export async function seguimientoGeneral(q: {
     orderBy: [{ pedido: { creadoEn: "desc" } }, { pedido: { numero: "desc" } }, { orden: "asc" }],
     include: {
       proveedor: { select: { id: true, nombre: true } },
-      pedido: { select: { id: true, numero: true, empresa: true, creadoEn: true, area: { select: { nombre: true } }, solicitante: { select: { nombre: true } } } },
+      pedido: { select: { id: true, numero: true, numeroArea: true, empresa: true, creadoEn: true, area: { select: { nombre: true, codigo: true } }, solicitante: { select: { nombre: true } } } },
       asignaciones: {
         where: asignacionVigente,
         include: {
@@ -929,6 +941,9 @@ export async function seguimientoGeneral(q: {
       lineaId: l.id,
       pedidoId: l.pedido.id,
       pedidoNumero: l.pedido.numero,
+      pedidoCodigo: codigoPedido(l.pedido),
+      proveedorSugerido: l.proveedorSugerido,
+      precioSugerido: l.precioSugerido == null ? null : Number(l.precioSugerido),
       empresa: l.pedido.empresa,
       fecha: l.pedido.creadoEn.toISOString(),
       area: l.pedido.area.nombre,
@@ -950,7 +965,7 @@ export async function seguimientoGeneral(q: {
   });
   if (palabras.length) {
     todas = todas.filter((f) => {
-      const texto = norm([f.descripcion, f.area, f.solicitante, f.proveedor ?? "", `n ${f.pedidoNumero} ${f.pedidoNumero}`, ...f.documentos, ...f.solicitudes.map((s) => `sol ${s.numero}`)].join(" "));
+      const texto = norm([f.descripcion, f.area, f.solicitante, f.proveedor ?? "", `n ${f.pedidoCodigo} ${f.pedidoNumero}`, f.proveedorSugerido ?? "", ...f.documentos, ...f.solicitudes.map((s) => `sol ${s.numero}`)].join(" "));
       return palabras.every((p) => texto.includes(p));
     });
   }

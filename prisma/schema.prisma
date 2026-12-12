@@ -1812,6 +1812,8 @@ model FacturaCorreoSync {
 model AreaTrabajo {
   id             Int           @id @default(autoincrement())
   nombre         String        @unique
+  // Sigla para codificar sus pedidos (SIS 1/11-12-2026); si falta se arma sola con el nombre
+  codigo         String?       @unique
   jefeId         Int?
   orden          Int           @default(0)
   activo         Boolean       @default(true)
@@ -2022,6 +2024,8 @@ model PedidoLocal {
   id            String             @id @default(uuid())
   // Correlativo asignado al llegar al servidor
   numero        Int                @unique @default(autoincrement())
+  // Correlativo propio de cada área (SIS 1, SIS 2…): es el que se ve en pantalla
+  numeroArea    Int
   // Identificador generado en el teléfono: un reenvío no crea otro pedido
   clienteId     String             @unique
   empresa       String             @default("MARTE")
@@ -2038,6 +2042,7 @@ model PedidoLocal {
   solicitante   User               @relation("PedidoLocalSolicitante", fields: [solicitanteId], references: [id])
   lineas        PedidoLocalLinea[]
 
+  @@unique([areaId, numeroArea])
   @@index([areaId, creadoEn])
   @@index([solicitanteId])
 }
@@ -2061,6 +2066,9 @@ model PedidoLocalLinea {
   proveedorId      Int?
   // Servicio (no llega nada a almacén): al pagarse el pedido queda completado
   esServicio       Boolean                      @default(false)
+  // Lo que quien pidió ya sabe: a qué proveedor comprarle y cuánto cuesta cada unidad (Bs, referencia)
+  proveedorSugerido String?
+  precioSugerido   Decimal?                     @db.Decimal(14, 4)
   pedido           PedidoLocal                  @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
   proveedor        Proveedor?                   @relation("PedidoLocalLineaProveedor", fields: [proveedorId], references: [id], onDelete: SetNull)
   producto         Producto?                    @relation(fields: [productoId], references: [id])

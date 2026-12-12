@@ -1,4 +1,5 @@
 import type { EstadoTarea, Prisma } from "@prisma/client";
+import { siglaLibre } from "../pedidosLocales/pedidosLocales.codigo.js";
 import { prisma } from "../../config/prisma.js";
 import { HttpError } from "../../errors/http.error.js";
 import { notificar } from "../notificaciones/notificaciones.service.js";
@@ -1036,6 +1037,7 @@ export async function listarAreas() {
   return areas.map((ar) => ({
     id: ar.id,
     nombre: ar.nombre,
+    codigo: ar.codigo,
     activo: ar.activo,
     jefe: ar.jefe,
     miembros: ar.miembros,
@@ -1057,13 +1059,13 @@ async function validarJefe(jefeId: number | null | undefined) {
   if (!u || !u.activo) throw new HttpError("El jefe elegido no existe o está inactivo", 400);
 }
 
-export async function crearArea(data: { nombre: string; jefeId?: number | null | undefined }) {
+export async function crearArea(data: { nombre: string; codigo?: string | undefined; jefeId?: number | null | undefined }) {
   await validarJefe(data.jefeId);
   const existe = await prisma.areaTrabajo.findUnique({ where: { nombre: data.nombre }, select: { id: true } });
   if (existe) throw new HttpError(`Ya existe un área llamada "${data.nombre}"`, 409);
   const max = await prisma.areaTrabajo.aggregate({ _max: { orden: true } });
   const area = await prisma.areaTrabajo.create({
-    data: { nombre: data.nombre, jefeId: data.jefeId ?? null, orden: (max._max.orden ?? 0) + 1 },
+    data: { nombre: data.nombre, codigo: await siglaLibre(prisma, data.nombre, data.codigo).catch((e: Error) => { throw new HttpError(e.message, 409); }), jefeId: data.jefeId ?? null, orden: (max._max.orden ?? 0) + 1 },
   });
   if (area.jefeId) await ubicarJefeEnArea(area.jefeId, area.id);
   return area;
@@ -1078,7 +1080,7 @@ async function ubicarJefeEnArea(jefeId: number, areaId: number) {
 
 export async function actualizarArea(
   id: number,
-  data: { nombre?: string | undefined; jefeId?: number | null | undefined; activo?: boolean | undefined },
+  data: { nombre?: string | undefined; codigo?: string | undefined; jefeId?: number | null | undefined; activo?: boolean | undefined },
 ) {
   const area = await prisma.areaTrabajo.findUnique({ where: { id } });
   if (!area) throw new HttpError("Área no encontrada", 404);
@@ -1091,6 +1093,7 @@ export async function actualizarArea(
     where: { id },
     data: {
       ...(data.nombre !== undefined && { nombre: data.nombre }),
+      ...(data.codigo !== undefined && { codigo: await siglaLibre(prisma, area.nombre, data.codigo, id).catch((e: Error) => { throw new HttpError(e.message, 409); }) }),
       ...(data.jefeId !== undefined && { jefeId: data.jefeId }),
       ...(data.activo !== undefined && { activo: data.activo }),
     },

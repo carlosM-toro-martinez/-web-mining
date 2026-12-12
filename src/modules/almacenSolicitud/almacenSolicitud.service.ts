@@ -5,6 +5,7 @@
 // lógica de siempre, así que stock, kardex y CPP no cambian de comportamiento.
 // EMUSA queda registrada sin crear compra ni tocar stock.
 import { Prisma } from "@prisma/client";
+import { PARA_CODIGO, codigoPedido } from "../pedidosLocales/pedidosLocales.codigo.js";
 import { prisma } from "../../config/prisma.js";
 import { logger } from "../../config/logger.js";
 import { HttpError } from "../../errors/http.error.js";
@@ -38,7 +39,7 @@ const incluir = {
               descripcion: true,
               unidad: true,
               producto: { select: { id: true, codigo: true, nombre: true, unidad: true } },
-              pedido: { select: { id: true, numero: true, area: { select: { nombre: true } }, solicitante: { select: { nombre: true } } } },
+              pedido: { select: { id: true, numero: true, ...PARA_CODIGO, solicitante: { select: { nombre: true } } } },
             },
           },
           recepciones: { where: llegadaVigente, select: { cantidad: true, montoBs: true } },
@@ -109,7 +110,7 @@ async function presentar(solicitudes: SolicitudAlmacen[]) {
           montoBs: Number(a.montoBs),
           recibido,
           pendiente: r2(Math.max(0, cantidad - recibido)),
-          pedido: { id: a.pedidoLinea.pedido.id, numero: a.pedidoLinea.pedido.numero, area: a.pedidoLinea.pedido.area.nombre, solicitante: a.pedidoLinea.pedido.solicitante.nombre },
+          pedido: { id: a.pedidoLinea.pedido.id, numero: a.pedidoLinea.pedido.numero, codigo: codigoPedido(a.pedidoLinea.pedido), area: a.pedidoLinea.pedido.area.nombre, solicitante: a.pedidoLinea.pedido.solicitante.nombre },
         };
       }),
     );
@@ -417,7 +418,7 @@ export const almacenSolicitudService = {
             include: {
               asignaciones: {
                 include: {
-                  pedidoLinea: { select: { descripcion: true, unidad: true, pedido: { select: { id: true, numero: true, solicitanteId: true } } } },
+                  pedidoLinea: { select: { descripcion: true, unidad: true, pedido: { select: { id: true, numero: true, solicitanteId: true, ...PARA_CODIGO } } } },
                   recepciones: { where: llegadaVigente, select: { cantidad: true, montoBs: true } },
                 },
               },
@@ -436,7 +437,7 @@ export const almacenSolicitudService = {
       const vistos = new Set<string>();
       const lineas: Prisma.RecepcionSolicitudLineaCreateWithoutRecepcionInput[] = [];
       const compraItems: Array<{ productoId: number; cantidadPedida: number; precioUnit: number; totalBs: number }> = [];
-      const avisos = new Map<string, { numero: number; userId: number; cosas: string[] }>();
+      const avisos = new Map<string, { numero: string; userId: number; cosas: string[] }>();
 
       for (const l of data.lineas) {
         const a = asignaciones.get(l.asignacionId);
@@ -475,7 +476,7 @@ export const almacenSolicitudService = {
           completa,
         });
         const p = a.pedidoLinea.pedido;
-        const aviso = avisos.get(p.id) ?? { numero: p.numero, userId: p.solicitanteId, cosas: [] };
+        const aviso = avisos.get(p.id) ?? { numero: codigoPedido(p), userId: p.solicitanteId, cosas: [] };
         aviso.cosas.push(`${l.cantidad} ${a.pedidoLinea.unidad} ${a.pedidoLinea.descripcion}`);
         avisos.set(p.id, aviso);
       }
@@ -510,7 +511,7 @@ export const almacenSolicitudService = {
       [...avisos.entries()].map(([pedidoId, a]) => ({
         userId: a.userId,
         tipo: "PEDIDO_LOCAL_EN_ALMACEN",
-        titulo: `Pedido N° ${String(a.numero).padStart(4, "0")}: ya llegó a almacén, puedes recogerlo`,
+        titulo: `Pedido ${a.numero}: ya llegó a almacén, puedes recogerlo`,
         mensaje: a.cosas.slice(0, 5).join(", ") + (a.cosas.length > 5 ? ` y ${a.cosas.length - 5} más` : ""),
         enlace: `/pedidos-locales/${pedidoId}`,
       })),
@@ -525,7 +526,7 @@ export const almacenSolicitudService = {
   async marcarRecogido(lineaId: string, nota: string | null, userId: number) {
     const linea = await prisma.recepcionSolicitudLinea.findUnique({
       where: { id: lineaId },
-      select: { id: true, asignacionId: true, recogidoAt: true, descripcion: true, asignacion: { select: { pedidoLinea: { select: { pedido: { select: { id: true, numero: true, solicitanteId: true } } } } } } },
+      select: { id: true, asignacionId: true, recogidoAt: true, descripcion: true, asignacion: { select: { pedidoLinea: { select: { pedido: { select: { id: true, numero: true, solicitanteId: true, ...PARA_CODIGO } } } } } } },
     });
     if (!linea || !linea.asignacionId) throw new HttpError("Llegada no encontrada", 404);
     if (linea.recogidoAt) throw new HttpError("Ya estaba marcado como recogido", 409);
@@ -537,7 +538,7 @@ export const almacenSolicitudService = {
         {
           userId: pedido.solicitanteId,
           tipo: "PEDIDO_LOCAL_RECOGIDO",
-          titulo: `Pedido N° ${String(pedido.numero).padStart(4, "0")}: entregado`,
+          titulo: `Pedido ${codigoPedido(pedido)}: entregado`,
           mensaje: `Almacén registró que se recogió "${linea.descripcion}".`,
           enlace: `/pedidos-locales/${pedido.id}`,
         },

@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { PARA_CODIGO, codigoPedido } from "../pedidosLocales/pedidosLocales.codigo.js";
 import { prisma } from "../../config/prisma.js";
 import { logger } from "../../config/logger.js";
 import { HttpError } from "../../errors/http.error.js";
@@ -89,7 +90,7 @@ const incluir = {
               descripcion: true,
               unidad: true,
               cantidadAprobada: true,
-              pedido: { select: { id: true, numero: true, area: { select: { nombre: true } }, solicitante: { select: { nombre: true } } } },
+              pedido: { select: { id: true, numero: true, ...PARA_CODIGO, solicitante: { select: { nombre: true } } } },
             },
           },
         },
@@ -112,8 +113,13 @@ const incluir = {
 const ordenFirmas = (a: { tipo: string }, b: { tipo: string }) =>
   TIPOS_FIRMA.indexOf(a.tipo as TipoFirma) - TIPOS_FIRMA.indexOf(b.tipo as TipoFirma);
 
-function conFirmasOrdenadas<T extends { firmas: Array<{ tipo: string }> }>(solicitud: T): T {
-  return { ...solicitud, firmas: [...solicitud.firmas].sort(ordenFirmas) };
+// Cada pedido que aparece en la solicitud lleva su código (SIS 1/11-12-2026) ya armado
+function conFirmasOrdenadas<T extends { firmas: Array<{ tipo: string }>; items?: unknown }>(solicitud: T): T {
+  const items = (solicitud.items as Array<{ asignaciones?: Array<{ pedidoLinea: { pedido: Parameters<typeof codigoPedido>[0] } }> }> | undefined)?.map((it) => ({
+    ...it,
+    asignaciones: it.asignaciones?.map((a) => ({ ...a, pedidoLinea: { ...a.pedidoLinea, pedido: { ...a.pedidoLinea.pedido, codigo: codigoPedido(a.pedidoLinea.pedido) } } })),
+  }));
+  return { ...solicitud, ...(items ? { items } : {}), firmas: [...solicitud.firmas].sort(ordenFirmas) };
 }
 
 // Filtro por mes (anio/mes) o por rango de fechas (desde/hasta, ambos días incluidos)
@@ -201,15 +207,15 @@ async function avisarPedidos(solicitudId: string, tipo: "EN_COMPRA" | "PAGADA") 
   try {
     const asignaciones = await prisma.solicitudPagoAsignacion.findMany({
       where: { solicitudItem: { solicitudId } },
-      select: { cantidad: true, pedidoLinea: { select: { id: true, descripcion: true, unidad: true, cantidadAprobada: true, esServicio: true, pedido: { select: { id: true, numero: true, solicitanteId: true } } } } },
+      select: { cantidad: true, pedidoLinea: { select: { id: true, descripcion: true, unidad: true, cantidadAprobada: true, esServicio: true, pedido: { select: { id: true, numero: true, solicitanteId: true, ...PARA_CODIGO } } } } },
     });
     // Si lo que se compra es menos de lo aprobado, se dice cuánto falta
     const compradoPorLinea = new Map<string, number>();
     for (const a of asignaciones) compradoPorLinea.set(a.pedidoLinea.id, (compradoPorLinea.get(a.pedidoLinea.id) ?? 0) + Number(a.cantidad));
-    const porPedido = new Map<string, { numero: number; userId: number; cosas: string[]; soloServicios: boolean }>();
+    const porPedido = new Map<string, { numero: string; userId: number; cosas: string[]; soloServicios: boolean }>();
     for (const a of asignaciones) {
       const p = a.pedidoLinea.pedido;
-      const actual = porPedido.get(p.id) ?? { numero: p.numero, userId: p.solicitanteId, cosas: [], soloServicios: true };
+      const actual = porPedido.get(p.id) ?? { numero: codigoPedido(p), userId: p.solicitanteId, cosas: [], soloServicios: true };
       if (!a.pedidoLinea.esServicio) actual.soloServicios = false;
       const aprobada = Number(a.pedidoLinea.cantidadAprobada ?? 0);
       const comprado = compradoPorLinea.get(a.pedidoLinea.id) ?? 0;
@@ -224,7 +230,7 @@ async function avisarPedidos(solicitudId: string, tipo: "EN_COMPRA" | "PAGADA") 
       [...porPedido.entries()].map(([id, p]) => ({
         userId: p.userId,
         tipo: tipo === "EN_COMPRA" ? "PEDIDO_LOCAL_EN_COMPRA" : "PEDIDO_LOCAL_EN_CAMINO",
-        titulo: `Pedido N° ${String(p.numero).padStart(4, "0")}: ${tipo === "EN_COMPRA" ? "ya se está comprando" : p.soloServicios ? "ya se pagó, el servicio está completo" : "ya se pagó, está en camino"}`,
+        titulo: `Pedido ${p.numero}: ${tipo === "EN_COMPRA" ? "ya se está comprando" : p.soloServicios ? "ya se pagó, el servicio está completo" : "ya se pagó, está en camino"}`,
         mensaje: p.cosas.slice(0, 5).join(", ") + (p.cosas.length > 5 ? ` y ${p.cosas.length - 5} más` : ""),
         enlace: `/pedidos-locales/${id}`,
       })),

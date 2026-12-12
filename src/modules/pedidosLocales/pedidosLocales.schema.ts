@@ -18,6 +18,9 @@ const lineaSchema = z
     proveedorId: z.number().int().positive().optional().nullable(),
     // Un servicio no llega a almacén: se completa al pagarse
     esServicio: z.boolean().optional(),
+    // Lo que quien pide ya sabe: a quién comprarle y cuánto cuesta cada unidad (solo de referencia)
+    proveedorSugerido: z.string().trim().max(120).optional().nullable(),
+    precioSugerido: z.number().positive().max(99_999_999).optional().nullable(),
   })
   .strict();
 

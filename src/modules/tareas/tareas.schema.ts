@@ -130,6 +130,7 @@ export const resumenQuerySchema = z.object({
 export const crearAreaSchema = z
   .object({
     nombre: z.string().trim().min(2, "Escriba el nombre del área").max(80),
+    codigo: z.string().trim().min(1).max(6).optional(),
     jefeId: z.number().int().positive().nullable().optional(),
   })
   .strict();
@@ -137,6 +138,7 @@ export const crearAreaSchema = z
 export const actualizarAreaSchema = z
   .object({
     nombre: z.string().trim().min(2).max(80).optional(),
+    codigo: z.string().trim().min(1).max(6).optional(),
     jefeId: z.number().int().positive().nullable().optional(),
     activo: z.boolean().optional(),
   })
