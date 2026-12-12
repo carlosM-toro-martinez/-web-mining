@@ -83,6 +83,7 @@ export const crearTareaSchema = z
     estado: z.enum(estadoTareaValues).optional(),
     prioridad: z.enum(prioridadTareaValues).default("MEDIA"),
     asignadoAId: z.number().int().positive().optional(),
+    clienteId: z.string().trim().min(8).max(64).optional(),
   })
   .strict();
 
@@ -150,6 +151,8 @@ export const miembrosAreaSchema = z
     userIds: z.array(z.number().int().positive()),
   })
   .strict();
+
+export const pedidoresAreaSchema = miembrosAreaSchema;
 
 export const agregarSuperiorSchema = z
   .object({

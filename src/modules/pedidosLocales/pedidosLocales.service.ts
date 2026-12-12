@@ -50,7 +50,12 @@ async function contextoInterno(actor: Actor) {
       select: { id: true, nombre: true, activo: true, areaTrabajo: { select: { id: true, nombre: true, activo: true } } },
     }),
     obtenerPermisosUsuario(actor.id),
-    prisma.areaTrabajo.findMany({ where: { jefeId: actor.id, activo: true }, select: { id: true, nombre: true }, orderBy: { orden: "asc" } }),
+    // Jefe del área o persona que el administrador designó para pedir por ella
+    prisma.areaTrabajo.findMany({
+      where: { activo: true, OR: [{ jefeId: actor.id }, { pedidores: { some: { userId: actor.id } } }] },
+      select: { id: true, nombre: true },
+      orderBy: { orden: "asc" },
+    }),
   ]);
   if (!usuario || !usuario.activo) throw new HttpError("Usuario inactivo", 403);
 
@@ -278,6 +283,36 @@ async function aprobadores(excepto: number) {
   return usuarios.map((u) => u.id);
 }
 
+// Quienes arman solicitudes de pago (permiso Pagos → Solicitudes: Crear), sin contar al administrador:
+// se les avisa una sola vez, con la campanita, cuando hay pedidos aprobados listos para comprar
+async function compradores(excepto: number) {
+  const roles = await prisma.rolPermiso.findMany({
+    where: { recurso: "pagos.solicitudes", accion: "crear", rol: { activo: true } },
+    select: { rol: { select: { codigo: true } } },
+  });
+  const codigos = roles.map((r) => r.rol.codigo).filter((c) => c !== ROL_SUPERADMIN);
+  if (codigos.length === 0) return [];
+  const usuarios = await prisma.user.findMany({ where: { activo: true, role: { in: codigos }, id: { not: excepto } }, select: { id: true } });
+  return usuarios.map((u) => u.id);
+}
+
+async function avisarCompradores(pedido: PedidoCompleto, cosas: number, actorId: number) {
+  try {
+    if (cosas <= 0) return;
+    const destinos = await compradores(actorId);
+    await notificar(
+      destinos.map((userId) => ({
+        userId,
+        tipo: "PEDIDO_LOCAL_APROBADO",
+        titulo: `Pedido ${codigoPedido(pedido)} aprobado: listo para comprar`,
+        mensaje: `${pedido.area.nombre} · ${pedido.solicitante.nombre}: ${cosas} ${cosas === 1 ? "cosa aprobada" : "cosas aprobadas"}.`,
+        enlace: `/pedidos-locales/cotizaciones`,
+      })),
+    );
+  } catch (error) {
+    console.error("No se pudo avisar a quienes compran", error);
+  }
+}
 
 export async function crear(actor: Actor, dto: CrearPedidoDTO) {
   // Reenvío desde el teléfono: devolver el que ya llegó
@@ -332,6 +367,7 @@ export async function crear(actor: Actor, dto: CrearPedidoDTO) {
     throw error;
   }
 
+  if (aprobadoDirecto) await avisarCompradores(pedido, pedido.lineas.length, actor.id);
   if (!aprobadoDirecto) {
     const destinos = await aprobadores(actor.id);
     await notificar(
@@ -502,6 +538,7 @@ export async function revisar(actor: Actor, id: string, dto: RevisionDTO) {
   });
 
   if (pedido.lineas.every((l) => l.estado !== "PENDIENTE")) await cerrarAvisosPorAprobar(id);
+  await avisarCompradores(pedido, aprobadas, actor.id);
 
   if (pedido.solicitanteId !== actor.id) {
     const partes = [aprobadas ? `${aprobadas} aprobada${aprobadas === 1 ? "" : "s"}` : "", rechazadas ? `${rechazadas} rechazada${rechazadas === 1 ? "" : "s"}` : ""].filter(Boolean);

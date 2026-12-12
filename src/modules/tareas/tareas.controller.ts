@@ -17,6 +17,7 @@ import {
   entregarParteSchema,
   guardarParteSchema,
   miembrosAreaSchema,
+  pedidoresAreaSchema,
   parteQuerySchema,
   resumenQuerySchema,
   revisarParteSchema,
@@ -182,6 +183,13 @@ export const tareasController = {
     try {
       await svc.definirMiembrosArea(idParam(req), parsear(miembrosAreaSchema, req.body).userIds);
       res.json({ success: true, message: "Miembros actualizados" });
+    } catch (e) { manejarError(e, res); }
+  },
+
+  async pedidoresArea(req: AuthRequest, res: Response) {
+    try {
+      await svc.definirPedidoresArea(idParam(req), parsear(pedidoresAreaSchema, req.body).userIds);
+      res.json({ success: true, message: "Personas que pueden pedir actualizadas" });
     } catch (e) { manejarError(e, res); }
   },
 

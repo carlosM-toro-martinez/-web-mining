@@ -35,6 +35,7 @@ router.post("/areas", requirePermiso("tareas.areas", "gestionar"), c.crearArea);
 router.patch("/areas/:id", requirePermiso("tareas.areas", "gestionar"), c.actualizarArea);
 router.delete("/areas/:id", requirePermiso("tareas.areas", "gestionar"), c.eliminarArea);
 router.put("/areas/:id/miembros", requirePermiso("tareas.areas", "gestionar"), c.miembrosArea);
+router.put("/areas/:id/pedidores", requirePermiso("tareas.areas", "gestionar"), c.pedidoresArea);
 
 // El organigrama solo lo ve quien tenga el permiso (por defecto, solo ADMIN)
 router.get("/organigrama", requirePermiso("tareas.organigrama", "ver"), c.organigrama);

@@ -35,6 +35,7 @@ model User {
   superiores                          UsuarioSuperior[]        @relation("SuperioresDe")
   aCargo                              UsuarioSuperior[]        @relation("ACargoDe")
   areasQueJefatura                    AreaTrabajo[]            @relation("AreaJefe")
+  areasDondePide                      AreaPedidor[]
   tareasAsignadas                     Tarea[]                  @relation("TareaAsignado")
   tareasCreadas                       Tarea[]                  @relation("TareaCreador")
   partesDiarios                       ParteDiario[]            @relation("ParteDiarioAutor")
@@ -1823,6 +1824,19 @@ model AreaTrabajo {
   miembros       User[]        @relation("AreaMiembros")
   tareas         Tarea[]
   pedidosLocales PedidoLocal[]
+  pedidores      AreaPedidor[]
+}
+
+// Personas (además del jefe) que pueden hacer pedidos locales solo de esta área
+model AreaPedidor {
+  areaId    Int
+  userId    Int
+  createdAt DateTime    @default(now())
+  area      AreaTrabajo @relation(fields: [areaId], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([areaId, userId])
+  @@index([userId])
 }
 
 enum EstadoTarea {
@@ -1860,6 +1874,8 @@ model Tarea {
   creadoPorId  Int
   areaId       Int?
   completadaAt DateTime?
+  // Lo genera el teléfono al crear la tarea sin internet: un reenvío no la duplica
+  clienteId    String?
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
   asignadoA    User           @relation("TareaAsignado", fields: [asignadoAId], references: [id], onDelete: Cascade)
@@ -1867,6 +1883,7 @@ model Tarea {
   area         AreaTrabajo?   @relation(fields: [areaId], references: [id], onDelete: SetNull)
   reportes     TareaReporte[]
 
+  @@unique([creadoPorId, clienteId])
   @@index([asignadoAId, fecha])
   @@index([fecha])
   @@index([areaId])

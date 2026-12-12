@@ -704,6 +704,14 @@ export async function listarTareas(user: { id: number; role: string }, q: Tareas
 
 export async function crearTarea(user: { id: number; role: string }, input: CrearTareaInput) {
   const a = await obtenerAlcance(user);
+  // Reenvío de una tarea creada sin internet: si ya llegó, se devuelve la misma
+  if (input.clienteId) {
+    const ya = await prisma.tarea.findUnique({
+      where: { creadoPorId_clienteId: { creadoPorId: user.id, clienteId: input.clienteId } },
+      include: tareaInclude,
+    });
+    if (ya) return serializarTarea(ya, a, hoyBolivia());
+  }
   const objetivo = await cargarObjetivo(input.asignadoAId ?? user.id);
   if (!objetivo.activo) throw new HttpError("El trabajador está inactivo", 400);
   if (!puedeAsignarA(a, objetivo)) throw new HttpError("No puede asignar tareas a este trabajador", 403);
@@ -723,6 +731,7 @@ export async function crearTarea(user: { id: number; role: string }, input: Crea
       prioridad: input.prioridad,
       asignadoAId: objetivo.id,
       creadoPorId: user.id,
+      clienteId: input.clienteId ?? null,
       areaId: objetivo.areaTrabajoId,
       completadaAt: estado === "COMPLETADA" ? new Date() : null,
     },
@@ -1027,6 +1036,7 @@ export async function obtenerResumen(user: { id: number; role: string }, q: Resu
 const areaInclude = {
   jefe: { select: { id: true, nombre: true, email: true } },
   miembros: { where: { activo: true }, select: { id: true, nombre: true, role: true }, orderBy: { nombre: "asc" as const } },
+  pedidores: { where: { user: { activo: true } }, select: { user: { select: { id: true, nombre: true, role: true } } } },
 };
 
 export async function listarAreas() {
@@ -1041,6 +1051,7 @@ export async function listarAreas() {
     activo: ar.activo,
     jefe: ar.jefe,
     miembros: ar.miembros,
+    pedidores: ar.pedidores.map((p) => p.user).sort((a, b) => a.nombre.localeCompare(b.nombre)),
   }));
 }
 
@@ -1122,6 +1133,19 @@ export async function definirMiembrosArea(id: number, userIds: number[]) {
   ]);
 }
 
+// Deja exactamente `userIds` como personas que pueden hacer pedidos de esta área (además del jefe).
+export async function definirPedidoresArea(id: number, userIds: number[]) {
+  const area = await prisma.areaTrabajo.findUnique({ where: { id }, select: { id: true } });
+  if (!area) throw new HttpError("Área no encontrada", 404);
+  const unicos = [...new Set(userIds)];
+  const validos = await prisma.user.count({ where: { id: { in: unicos }, activo: true } });
+  if (validos !== unicos.length) throw new HttpError("Una de las personas elegidas no existe o está inactiva", 400);
+  await prisma.$transaction([
+    prisma.areaPedidor.deleteMany({ where: { areaId: id, userId: { notIn: unicos } } }),
+    prisma.areaPedidor.createMany({ data: unicos.map((userId) => ({ areaId: id, userId })), skipDuplicates: true }),
+  ]);
+}
+
 // ── Organigrama ──────────────────────────────────────────────────────────────
 // Los usuarios de rol TRABAJADOR no forman parte del organigrama.
 const ROL_FUERA_ORGANIGRAMA = "TRABAJADOR";
@@ -1130,7 +1154,12 @@ export async function obtenerOrganigrama() {
   const [jerarquia, usuarios, areas] = await Promise.all([
     construirJerarquia(),
     prisma.user.findMany({
-      where: { activo: true, role: { not: ROL_FUERA_ORGANIGRAMA } },
+      // Solo quienes pertenecen a un área, más la dirección: el resto no pinta nada en el organigrama
+      where: {
+        activo: true,
+        role: { not: ROL_FUERA_ORGANIGRAMA },
+        OR: [{ areaTrabajoId: { not: null } }, { role: { in: ["ADMIN", "SUPERINTENDENTE"] } }],
+      },
       orderBy: { nombre: "asc" },
       select: { id: true, nombre: true, role: true, areaTrabajoId: true },
     }),
