@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { authenticate, authorize } from "../../middleware/auth.middleware.js";
+import { authenticate } from "../../middleware/auth.middleware.js";
 import { requirePermiso } from "../../middleware/permiso.middleware.js";
 import { validate } from "../../middleware/validate.middleware.js";
 import { contabilidadController } from "./contabilidad.controller.js";
@@ -53,7 +53,7 @@ router.put(
 );
 router.delete(
   "/centros-costo/:id",
-  authorize("ADMIN"),
+  requirePermiso("inventario.contabilidad", "eliminar"),
   validateParams(idSchema),
   contabilidadController.deleteCentroCosto,
 );
@@ -79,7 +79,7 @@ router.put(
 );
 router.delete(
   "/funciones-gasto/:id",
-  authorize("ADMIN"),
+  requirePermiso("inventario.contabilidad", "eliminar"),
   validateParams(idSchema),
   contabilidadController.deleteFuncionGasto,
 );
@@ -101,7 +101,7 @@ router.put(
 );
 router.delete(
   "/sectores/:id",
-  authorize("ADMIN"),
+  requirePermiso("inventario.contabilidad", "eliminar"),
   validateParams(idSchema),
   contabilidadController.deleteSector,
 );
@@ -143,13 +143,13 @@ router.put(
 );
 router.delete(
   "/cuentas/:id",
-  authorize("ADMIN"),
+  requirePermiso("inventario.contabilidad", "eliminar"),
   validateParams(idSchema),
   contabilidadController.deleteCuentaContable,
 );
 router.delete(
   "/cuentas-contables/:id",
-  authorize("ADMIN"),
+  requirePermiso("inventario.contabilidad", "eliminar"),
   validateParams(idSchema),
   contabilidadController.deleteCuentaContable,
 );

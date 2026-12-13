@@ -238,8 +238,8 @@ export const PERMISOS_CATALOGO: ModuloCatalogo[] = [
       {
         clave: "inventario.contabilidad",
         nombre: "Contabilidad",
-        descripcion: "Editar = crear y modificar centros de costo, funciones de gasto, sectores y cuentas contables.",
-        acciones: [VER, EDITAR],
+        descripcion: "Editar = crear y modificar centros de costo, funciones de gasto, sectores y cuentas contables. Eliminar = borrarlos (no deja borrar lo que está en uso).",
+        acciones: [VER, EDITAR, ELIMINAR],
       },
     ],
   },
