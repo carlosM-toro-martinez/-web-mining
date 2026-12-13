@@ -275,13 +275,22 @@ function todasFirmadas(firmas: Array<{ tipo: string; firmadoAt: Date | null }>) 
   return TIPOS_FIRMA.every((tipo) => firmas.some((f) => f.tipo === tipo && f.firmadoAt !== null));
 }
 
+// El número que toca en el mes: el primero libre. Las anuladas conservan el suyo a la vista
+// pero lo dejan libre para la siguiente; lo mismo las eliminadas.
+async function numeroLibre(db: Prisma.TransactionClient, empresa: string, anio: number, mes: number) {
+  const filas = await db.solicitudPago.findMany({ where: { empresa, anio, mes }, select: { numero: true, estado: true } });
+  if (filas.length === 0) return 1;
+  const usados = new Set(filas.filter((f) => f.estado !== "ANULADA").map((f) => f.numero));
+  // El mes puede arrancar en un número distinto de 1 (sigue la numeración que ya traían)
+  let numero = Math.min(...filas.map((f) => f.numero));
+  while (usados.has(numero)) numero += 1;
+  return numero;
+}
+
 export const solicitudPagoService = {
   // Datos que se repiten de una solicitud a la siguiente: quién solicita y los nombres de las firmas
   async getDefaults(anio: number, mes: number, empresa: string = EMPRESA_SOLICITUDES) {
-    const max = await prisma.solicitudPago.aggregate({
-      where: { empresa, anio, mes },
-      _max: { numero: true },
-    });
+    const siguiente = await numeroLibre(prisma, empresa, anio, mes);
     // Primero lo que se dejó como predeterminado; si no hay, lo de la última solicitud
     const config = await prisma.solicitudPagoConfig.findUnique({ where: { empresa } });
     const ultima = await prisma.solicitudPago.findFirst({
@@ -294,7 +303,7 @@ export const solicitudPagoService = {
     const guardadas = (config?.firmas ?? {}) as Record<string, { nombre: string; cargo: string | null }>;
     for (const [tipo, firma] of Object.entries(guardadas)) if (firma?.nombre) firmas[tipo] = firma;
     return {
-      siguienteNumero: (max._max.numero ?? 0) + 1,
+      siguienteNumero: siguiente,
       solicitadoPor: config?.solicitadoPor || ultima?.solicitadoPor || "",
       firmas,
       predeterminadosGuardados: Boolean(config),
@@ -330,14 +339,7 @@ export const solicitudPagoService = {
     for (let intento = 1; intento <= maxIntentos; intento += 1) {
       try {
         const creada = await prisma.$transaction(async (tx) => {
-          let numero = data.numero;
-          if (!numero) {
-            const max = await tx.solicitudPago.aggregate({
-              where: { empresa, anio, mes },
-              _max: { numero: true },
-            });
-            numero = (max._max.numero ?? 0) + 1;
-          }
+          const numero = data.numero ?? (await numeroLibre(tx, empresa, anio, mes));
           return tx.solicitudPago.create({
             data: {
               empresa,
@@ -410,12 +412,8 @@ export const solicitudPagoService = {
     const actualizada = await prisma.$transaction(async (tx) => {
       let numero = actual.numero;
       if (anio !== actual.anio || mes !== actual.mes) {
-        // Cambió de mes: toma el siguiente número del mes nuevo
-        const max = await tx.solicitudPago.aggregate({
-          where: { empresa: actual.empresa, anio, mes },
-          _max: { numero: true },
-        });
-        numero = (max._max.numero ?? 0) + 1;
+        // Cambió de mes: toma el primer número libre del mes nuevo
+        numero = await numeroLibre(tx, actual.empresa, anio, mes);
       }
 
       await tx.solicitudPagoItem.deleteMany({ where: { solicitudId: id } });

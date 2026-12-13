@@ -826,11 +826,14 @@ export async function crearCotizacion(actor: Actor, dto: { proveedorId: number; 
   for (let intento = 1; intento <= 5; intento += 1) {
     try {
       const creada = await prisma.$transaction(async (tx) => {
-        const max = await tx.cotizacionPedidoLocal.aggregate({ where: { anio }, _max: { numero: true } });
+        // El primer número libre: el de una cotización eliminada se vuelve a usar
+        const usados = new Set((await tx.cotizacionPedidoLocal.findMany({ where: { anio }, select: { numero: true } })).map((x) => x.numero));
+        let numero = 1;
+        while (usados.has(numero)) numero += 1;
         const cot = await tx.cotizacionPedidoLocal.create({
           data: {
             anio,
-            numero: (max._max.numero ?? 0) + 1,
+            numero,
             proveedorId: dto.proveedorId,
             empresa,
             creadoPorId: actor.id,

@@ -1692,7 +1692,8 @@ model SolicitudPago {
   paraAlmacen           Boolean                @default(false)
   recepciones           RecepcionSolicitud[]
 
-  @@unique([empresa, anio, mes, numero])
+  // El número es único solo entre las no anuladas: índice parcial creado en la migración
+  // 20261213100000_solicitud_numero_libre_al_anular (Prisma no sabe declararlo)
   @@index([empresa, anio, mes])
   @@index([estado])
   @@index([proveedorId])
