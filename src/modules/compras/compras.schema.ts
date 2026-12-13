@@ -35,6 +35,8 @@ export const recibirCompraSchema = z
     // Solo se puede cambiar mientras no haya llegado nada de la compra.
     tieneIva: z.boolean().optional(),
     esGasEspecial: z.boolean().nullable().optional(),
+    // Vales históricos: la compra ya ocurrió, así que recibirla sí entra al stock y al kardex
+    moverInventario: z.boolean().optional(),
   })
   .strict();
 

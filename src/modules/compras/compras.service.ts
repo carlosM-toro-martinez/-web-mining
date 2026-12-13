@@ -431,9 +431,12 @@ export const comprasService = {
       }
     }
 
+    // Recibir un pedido solo anota lo que llegó (ver compras.config.ts); las compras de Vales
+    // Históricos piden moverInventario para entrar al stock y al kardex
+    const mueveInventario = RECEPCION_MUEVE_INVENTARIO || data.moverInventario === true;
+
     // Detectar si la operación es retroactiva
-    // Por ahora recibir NO mueve el inventario (ver compras.config.ts): no hace falta saber el período
-    const periodoRecibo = RECEPCION_MUEVE_INVENTARIO ? await detectarPeriodo(compra.fechaOperacion) : ({ esRetroactivo: false } as const);
+    const periodoRecibo = mueveInventario ? await detectarPeriodo(compra.fechaOperacion) : ({ esRetroactivo: false } as const);
     const esRetroactivo = periodoRecibo.esRetroactivo;
     const periodoAnio = periodoRecibo.esRetroactivo ? periodoRecibo.periodoAnio : undefined;
     const periodoMes = periodoRecibo.esRetroactivo ? periodoRecibo.periodoMes : undefined;
@@ -443,7 +446,7 @@ export const comprasService = {
     const movimientos = [];
     for (const item of compra.items) {
       const cantidadRecibidaAhora = data.cantidadesRecibidas[item.id] ?? 0;
-      if (cantidadRecibidaAhora > 0 && !RECEPCION_MUEVE_INVENTARIO) {
+      if (cantidadRecibidaAhora > 0 && !mueveInventario) {
         // Solo se anota lo que llegó: sin stock, kardex ni CPP
         await prisma.compraItem.update({
           where: { id: item.id },
@@ -713,7 +716,7 @@ export const comprasService = {
           compraId: id,
           cantidadesRecibidas: data.cantidadesRecibidas,
           nuevoEstado: newState,
-          muevioInventario: RECEPCION_MUEVE_INVENTARIO,
+          muevioInventario: mueveInventario,
         },
       },
     });
