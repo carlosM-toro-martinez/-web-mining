@@ -4,6 +4,7 @@ import { HttpError } from "../../errors/http.error.js";
 import type {
   CreatePresupuestoCajaDTO,
   DuplicarPresupuestoCajaDTO,
+  ImportarPresupuestoCajaDTO,
   UpdatePresupuestoCajaDTO,
 } from "./presupuestoCaja.types.js";
 import type { z } from "zod";
@@ -233,6 +234,58 @@ export const presupuestoCajaService = {
     logger.info({ userId, presupuestoId: id, action: "DELETE_PRESUPUESTO_CAJA" }, "Presupuesto (remesa) eliminado");
   },
 
+  // Crea una remesa nueva con las filas de la "solicitud de presupuesto" en
+  // Excel (concepto, cantidad, precio). Todo o nada: si algo falla no queda una
+  // remesa a medias.
+  async importar(data: ImportarPresupuestoCajaDTO, userId: number) {
+    const caja = await prisma.cajaChica.findUnique({ where: { id: data.cajaId } });
+    if (!caja) throw new HttpError("Caja chica no encontrada", 404);
+
+    const creado = await prisma.$transaction(async (tx) => {
+      // Dos clics (o un reintento) no deben dejar la misma remesa dos veces.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${data.cajaId * 1000000 + data.anio * 100 + data.mes})`;
+      const repetida = await tx.presupuestoCaja.findFirst({
+        where: { cajaId: data.cajaId, anio: data.anio, mes: data.mes, esPorDefecto: false, nombre: { equals: data.nombre, mode: "insensitive" } },
+        select: { id: true },
+      });
+      if (repetida) {
+        throw new HttpError(`Ya existe una remesa "${data.nombre}" en ese mes. Cámbiale el nombre o elimina la anterior.`, 409);
+      }
+      const presupuesto = await tx.presupuestoCaja.create({
+        data: {
+          cajaId: data.cajaId,
+          anio: data.anio,
+          mes: data.mes,
+          nombre: data.nombre,
+          activo: true,
+          saldoAnterior: data.saldoAnterior ?? 0,
+        },
+      });
+      await tx.partidaPresupuestoCaja.createMany({
+        data: data.partidas.map((p) => ({
+          presupuestoId: presupuesto.id,
+          descripcion: p.descripcion,
+          cantidad: p.cantidad || null,
+          montoPresupuestado: p.monto,
+          activo: true,
+        })),
+      });
+      return tx.presupuestoCaja.findUniqueOrThrow({ where: { id: presupuesto.id }, include: INCLUDE_DETALLE });
+    });
+
+    await prisma.log.create({
+      data: {
+        usuarioId: userId,
+        accion: "IMPORTAR_PRESUPUESTO_CAJA",
+        data: { presupuestoId: creado.id, nombre: data.nombre, anio: data.anio, mes: data.mes, partidas: data.partidas.length },
+      },
+    });
+    logger.info({ userId, presupuestoId: creado.id, action: "IMPORTAR_PRESUPUESTO_CAJA" }, "Presupuesto (remesa) creado desde Excel");
+
+    const [conDatos] = await conEjecucion([creado]);
+    return conDatos;
+  },
+
   // Usa una remesa existente (de cualquier mes) como plantilla: clona su
   // nombre (o el que se pase) y todas sus partidas (misma descripción y
   // monto) hacia un nuevo mes/año, lista para ajustar montos si hace falta.
@@ -261,6 +314,7 @@ export const presupuestoCajaService = {
             presupuestoId: creado.id,
             descripcion: p.descripcion,
             montoPresupuestado: p.montoPresupuestado,
+            cantidad: p.cantidad,
             activo: true,
           })),
         });

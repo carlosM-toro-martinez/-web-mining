@@ -4,6 +4,7 @@ import { validate, validateQuery, validateParams } from "../../middleware/valida
 import {
   createPresupuestoCajaSchema,
   duplicarPresupuestoCajaSchema,
+  importarPresupuestoCajaSchema,
   presupuestoCajaQuerySchema,
   updatePresupuestoCajaSchema,
 } from "./presupuestoCaja.schema.js";
@@ -25,6 +26,13 @@ router.post(
   requirePermiso("caja.presupuestos", "crear"),
   validate(createPresupuestoCajaSchema),
   presupuestoCajaController.create,
+);
+
+router.post(
+  "/importar",
+  requirePermiso("caja.presupuestos", "crear"),
+  validate(importarPresupuestoCajaSchema),
+  presupuestoCajaController.importar,
 );
 
 router.put(

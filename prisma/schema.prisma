@@ -1240,6 +1240,9 @@ model PresupuestoCaja {
   // estaban presupuestados. No recibe dinero del banco.
   esPorDefecto Boolean                  @default(false)
   createdAt    DateTime                 @default(now())
+  // Saldo que quedó del presupuesto del mes anterior (se resta del total que
+  // se solicita); sale en la solicitud de presupuesto en Excel.
+  saldoAnterior Decimal                 @default(0) @db.Decimal(14, 2)
   partidas     PartidaPresupuestoCaja[]
   // Ingresos del banco que trajeron esta remesa (puede llegar en partes).
   ingresos     MovimientoBancoCaja[]
@@ -1253,6 +1256,8 @@ model PartidaPresupuestoCaja {
   descripcion          String
   montoPresupuestado   Decimal                  @db.Decimal(14, 2)
   activo               Boolean                  @default(true)
+  // Columna CANTIDAD de la solicitud de presupuesto ("varios", "2", "400"...).
+  cantidad             String?
   createdAt            DateTime                 @default(now())
   presupuestoId        Int
   categoriaRendicion   CategoriaRendicionGasto?
