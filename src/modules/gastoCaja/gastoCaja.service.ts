@@ -5,7 +5,7 @@ import { obtenerSaldoActualCuentaBancaria } from "../cuentaBancariaCaja/cuentaBa
 import { reportesCajaChicaService } from "../reportesCajaChica/reportesCajaChica.service.js";
 import { movimientoFondoCajaService } from "../movimientoFondoCaja/movimientoFondoCaja.service.js";
 import { validarNoAnteriorAlCuadre } from "../cuadreSaldo/cuadreSaldo.service.js";
-import { idsPosiblesRepetidos } from "./gastoCaja.repetidos.js";
+import { idsPosiblesRepetidos, respaldoReal } from "./gastoCaja.repetidos.js";
 import { parseCajaChicaExcel, type CategoriaRendicionGastoTexto } from "./gastoCajaImport.parser.js";
 import type {
   AnularGastoCajaDTO,
@@ -574,11 +574,32 @@ export const gastoCajaService = {
     // repetido puede estar en otro mes), y después se aplican los demás filtros.
     const vigentes = await prisma.gastoCaja.findMany({
       where: { estado: { not: "ANULADO" } },
-      select: { id: true, fecha: true, proveedorNombre: true, montoTotal: true, moneda: true, numeroRespaldo: true },
+      select: {
+        id: true,
+        fecha: true,
+        proveedorNombre: true,
+        montoTotal: true,
+        moneda: true,
+        numeroRespaldo: true,
+        tipoDocumento: true,
+      },
     });
     const repetidos = idsPosiblesRepetidos(vigentes);
-    if (query.posiblesRepetidos === "true") {
-      where.id = { in: [...repetidos] };
+    // Sin respaldo: facturas, recibos y contratos de retención que todavía no
+    // tienen un n° real ("POR FACTURAR", "VARIOS", "DEPOSITO", vacío o 0), para
+    // pedir el documento y completarlo. Los gastos "sin comprobante" y por
+    // planilla no llevan respaldo, así que no cuentan.
+    const sinRespaldo = new Set(
+      vigentes
+        .filter((g) => ["FACTURA", "RECIBO", "CONTRATO_RETENCION"].includes(g.tipoDocumento) && !respaldoReal(g.numeroRespaldo))
+        .map((g) => g.id),
+    );
+    const idsFiltrados: string[][] = [];
+    if (query.posiblesRepetidos === "true") idsFiltrados.push([...repetidos]);
+    if (query.sinRespaldo === "true") idsFiltrados.push([...sinRespaldo]);
+    if (idsFiltrados.length) {
+      const comunes = idsFiltrados.reduce((a, b) => a.filter((id) => b.includes(id)));
+      where.id = { in: comunes };
     }
     if (query.informacionIncompleta === "true") {
       condiciones.push({

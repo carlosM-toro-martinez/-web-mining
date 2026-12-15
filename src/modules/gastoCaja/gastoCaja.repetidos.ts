@@ -66,7 +66,7 @@ function proveedoresParecidos(a: string, b: string) {
 
 // Solo cuenta como n° de respaldo si tiene algún dígito distinto de cero:
 // "0", "DEPOSITO", "POR FACTURAR" o vacío no identifican a ningún documento.
-function respaldoReal(numero: string | null) {
+export function respaldoReal(numero: string | null) {
   if (!numero) return null;
   const digitos = numero.replace(/\D/g, "");
   if (!digitos || /^0+$/.test(digitos)) return null;
