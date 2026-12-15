@@ -24,6 +24,9 @@ const lineaSchema = z
   })
   .strict();
 
+// Todo pedido se justifica: para qué se necesita
+const notaObligatoria = z.string({ error: "Escribe para qué se necesita el pedido" }).trim().min(5, "Escribe para qué se necesita el pedido").max(500);
+
 const lineasSchema = z.array(lineaSchema).min(1, "Agrega al menos una cosa al pedido").max(60, "Máximo 60 líneas por pedido");
 
 export const crearPedidoSchema = z
@@ -34,7 +37,7 @@ export const crearPedidoSchema = z
     empresa: z.enum(EMPRESAS_PEDIDO).default("MARTE"),
     // Fecha y hora en que se hizo en el teléfono
     creadoEn: z.string().datetime({ offset: true, message: "Fecha y hora inválidas" }),
-    nota: z.string().trim().max(500).optional().nullable(),
+    nota: notaObligatoria,
     lineas: lineasSchema,
   })
   .strict();
@@ -42,7 +45,7 @@ export const crearPedidoSchema = z
 export const editarPedidoSchema = z
   .object({
     areaId: z.number().int().positive(),
-    nota: z.string().trim().max(500).optional().nullable(),
+    nota: notaObligatoria,
     lineas: lineasSchema,
   })
   .strict();
