@@ -2098,6 +2098,7 @@ model PedidoLocalLinea {
   revisadoPor      User?                        @relation("PedidoLocalRevisor", fields: [revisadoPorId], references: [id])
   asignaciones     SolicitudPagoAsignacion[]
   cotizaciones     CotizacionPedidoLocalLinea[]
+  envios           EnvioLinea[]
 
   @@index([pedidoId])
   @@index([estado])
@@ -2174,4 +2175,45 @@ model SolicitudPagoBorrador {
   creadoPor   User     @relation("SolicitudPagoBorradorAutor", fields: [creadoPorId], references: [id])
 
   @@index([empresa, updatedAt])
+}
+
+// Envíos al campamento: lo que se manda y lo que almacén confirma que llegó.
+// Es un registro de seguimiento: no mueve stock ni kardex.
+model Envio {
+  id           String       @id @default(uuid())
+  numero       Int          @unique @default(autoincrement())
+  // Identificador generado en el teléfono: un reenvío no crea otro envío
+  clienteId    String       @unique
+  // Día en que salió
+  fecha        DateTime     @db.Date
+  chofer       String
+  placa        String?
+  nota         String?
+  usuarioId    Int
+  createdAt    DateTime     @default(now())
+  anuladoAt    DateTime?
+  anuladoPorId Int?
+  llegadaAt    DateTime?
+  llegadaPorId Int?
+  llegadaNota  String?
+  lineas       EnvioLinea[]
+
+  @@index([createdAt])
+}
+
+model EnvioLinea {
+  id               String            @id @default(uuid())
+  envioId          String
+  // Vacío = algo que nadie pidió en la app
+  pedidoLineaId    String?
+  productoId       Int?
+  descripcion      String
+  unidad           String
+  cantidad         Decimal           @db.Decimal(12, 2)
+  cantidadRecibida Decimal?          @db.Decimal(12, 2)
+  envio            Envio             @relation(fields: [envioId], references: [id], onDelete: Cascade)
+  pedidoLinea      PedidoLocalLinea? @relation(fields: [pedidoLineaId], references: [id])
+
+  @@index([envioId])
+  @@index([pedidoLineaId])
 }

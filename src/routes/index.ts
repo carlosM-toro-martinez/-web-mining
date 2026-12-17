@@ -23,6 +23,7 @@ import rolesRoutes from "../modules/roles/roles.routes.js";
 import eppRoutes from "../modules/epp/epp.routes.js";
 import ambientalRoutes from "../modules/ambiental/ambiental.routes.js";
 import backfillRoutes from "../modules/backfill/backfill.routes.js";
+import enviosRoutes from "../modules/envios/envios.routes.js";
 import tareasRoutes from "../modules/tareas/tareas.routes.js";
 import notificacionesRoutes from "../modules/notificaciones/notificaciones.routes.js";
 // Logística, Acopio y Liquidación Minera — Fase 1: catálogos parametrizables
@@ -104,6 +105,7 @@ router.use("/ambiental", ambientalRoutes);
 router.use("/backfill", backfillRoutes);
 router.use("/bitacora-ajustes", bitacoraAjustesRoutes);
 router.use("/tareas", tareasRoutes);
+router.use("/envios", enviosRoutes);
 router.use("/notificaciones", notificacionesRoutes);
 router.use("/pedidos-locales", pedidosLocalesRoutes);
 

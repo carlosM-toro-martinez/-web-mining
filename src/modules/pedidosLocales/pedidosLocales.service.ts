@@ -16,6 +16,7 @@ import { ROL_SUPERADMIN } from "../roles/permisos.catalogo.js";
 import { obtenerPermisosUsuario, tienePermiso } from "../roles/permisos.service.js";
 import type { CrearPedidoDTO, EditarPedidoDTO, ListaQuery, RevisionDTO } from "./pedidosLocales.schema.js";
 import { asignacionVigente } from "./pedidosLocales.compras.js";
+import { avisarPorEnviar } from "../envios/envios.avisos.js";
 import { codigoPedido, siguienteNumeroArea } from "./pedidosLocales.codigo.js";
 
 const PERMISO_VER: [string, string] = ["pedidosLocales.pedidos", "ver"];
@@ -299,6 +300,7 @@ async function compradores(excepto: number) {
 async function avisarCompradores(pedido: PedidoCompleto, cosas: number, actorId: number) {
   try {
     if (cosas <= 0) return;
+    await avisarPorEnviar(codigoPedido(pedido), pedido.area.nombre, cosas, actorId);
     const destinos = await compradores(actorId);
     await notificar(
       destinos.map((userId) => ({
